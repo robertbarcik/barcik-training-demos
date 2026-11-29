@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>From Bits to Tokens — How a Tokenizer Vocabulary Is Built | robert@barcik.training</title>
+<meta name="description" content="Watch a text shrink from a wall of bits to bytes to tokens. Step through Byte Pair Encoding one merge at a time and see the vocabulary being built.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&display=swap" rel="stylesheet">
+<style>
+/* ===== RISO TOKENS (training-ops/web/riso/demo-kit.css) ===== */
+:root {
+  --paper: #f3efe4; --panel: #fbf8f0; --ink: #1d2a6b; --muted: #525b8c; --rule: #c9c3ae; --rule-soft: #e2dccb;
+  --blue: #2a4bd7; --pink: #ff5fa2; --yellow: #ffe14d; --pink-ink: #c81e63;
+  --danger: #d5312a; --danger-bg: #fbe1dc; --safe: #178a5e; --safe-bg: #dcf1e4; --warn: #b85f00; --warn-bg: #ffefc2; --neutral: #8a8fa8;
+  --cat-1: #2a4bd7; --cat-2: #e0368a; --cat-3: #178a5e; --cat-4: #e8710c; --cat-5: #7a4fd0; --cat-6: #0f8fa3;
+  --font: 'Bricolage Grotesque', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .16 0 0 0 0 .42 0 0 0 .22 -.07'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: var(--font); background: var(--paper) var(--grain); color: var(--ink); min-height: 100vh; line-height: 1.5; padding-bottom: 4rem; }
+button, input, textarea { font-family: inherit; color: inherit; }
+button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
+
+/* ===== HEADER ===== */
+header { padding: 1.6rem 2rem 1.1rem; text-align: center; position: relative; border-bottom: 2px solid var(--ink); }
+header h1 { font-size: clamp(2.1rem, 6vw, 3.4rem); font-weight: 800; font-stretch: 78%; letter-spacing: -0.02em; line-height: .95; color: var(--blue); text-shadow: .045em .04em 0 var(--pink); }
+header .sub { font-size: 1rem; margin-top: .5rem; }
+header .brand { font-size: .9rem; font-weight: 700; color: var(--muted); margin-top: .15rem; }
+
+main { max-width: 1240px; margin: 0 auto; padding: 0 1.1rem; }
+
+/* ===== CORPUS PICKER ===== */
+.picker { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1.2rem 0 .6rem; }
+.picker .lbl { font-weight: 800; margin-right: .2rem; }
+.btn { background: var(--panel); border: 2px solid var(--ink); padding: .5rem .85rem; font-weight: 700; font-size: .92rem; cursor: pointer; min-height: 40px; line-height: 1.1; }
+.btn:hover { background: var(--yellow); }
+.btn.on { background: var(--ink); color: var(--paper); }
+.btn:disabled { opacity: .4; cursor: default; background: var(--panel); }
+.spacer { flex: 1; }
+#custom-wrap { display: none; margin-bottom: .6rem; }
+#custom-wrap.show { display: block; }
+#custom { width: 100%; min-height: 4.2rem; border: 2px solid var(--ink); background: var(--panel); padding: .6rem .7rem; font-family: var(--mono); font-size: .95rem; resize: vertical; }
+#custom-note { font-size: .82rem; color: var(--muted); margin-top: .2rem; }
+
+/* ===== STAGE RIBBON ===== */
+.ribbon { display: flex; flex-wrap: wrap; gap: 0; margin: .4rem 0 .8rem; border: 2px solid var(--ink); background: var(--panel); }
+.ribbon span { flex: 1 1 auto; text-align: center; padding: .4rem .6rem; font-weight: 800; font-stretch: 85%; font-size: .95rem; border-right: 2px solid var(--ink); color: var(--muted); white-space: nowrap; }
+.ribbon span:last-child { border-right: 0; }
+.ribbon span.on { background: var(--ink); color: var(--paper); }
+.ribbon span.done { color: var(--ink); }
+
+/* ===== METERS ===== */
+.meters { display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: .9rem; margin-bottom: .9rem; }
+.meter { background: var(--panel); border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--blue); padding: .65rem .9rem .7rem; }
+.meter:nth-child(2) { box-shadow: 5px 5px 0 var(--pink); }
+.meter .k { font-weight: 800; font-size: .88rem; }
+.meter .v { font-size: clamp(1.9rem, 4.6vw, 2.9rem); font-weight: 800; font-stretch: 78%; line-height: 1; margin-top: .15rem; font-variant-numeric: tabular-nums; }
+.meter .n { font-size: .82rem; color: var(--muted); margin-top: .2rem; min-height: 1.2em; }
+.meter.motto { box-shadow: 5px 5px 0 var(--ink); display: flex; flex-direction: column; justify-content: center; }
+.meter.motto .big { font-weight: 800; font-stretch: 80%; font-size: clamp(1.05rem, 2.2vw, 1.4rem); line-height: 1.15; }
+.meter.motto .big em { font-style: normal; background: linear-gradient(transparent 55%, var(--yellow) 55%); }
+.arrow-down { color: var(--safe); } .arrow-up { color: var(--pink-ink); }
+
+/* ===== CAPTION + CONTROLS ===== */
+.caption { background: var(--panel); border: 2px solid var(--ink); border-left: 10px solid var(--blue); padding: .7rem 1rem; font-size: 1.08rem; min-height: 4.4rem; display: flex; align-items: center; }
+.caption b { font-weight: 800; }
+.caption code, .ledger code, .try code { font-family: var(--mono); font-size: .92em; background: var(--rule-soft); padding: .05rem .3rem; }
+.controls { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .8rem 0; position: sticky; top: 0; z-index: 50; background: var(--paper); padding: .45rem 0; border-bottom: 2px solid var(--ink); }
+.controls .nav { font-size: 1.15rem; min-width: 52px; }
+.controls .primary { background: var(--pink); box-shadow: 3px 3px 0 var(--ink); min-width: 110px; font-weight: 800; }
+.controls .primary:hover { background: var(--yellow); }
+.controls .stepno { font-weight: 800; font-variant-numeric: tabular-nums; margin: 0 .4rem; }
+.controls .hint { font-size: .8rem; color: var(--muted); }
+
+/* ===== THE WALL ===== */
+.wallbox { background: var(--panel); border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--ink); padding: .8rem; }
+.wall { display: flex; flex-wrap: wrap; gap: 3px; align-content: flex-start; font-family: var(--mono); min-height: 3rem; }
+.wall.text { display: block; font-family: var(--mono); font-size: clamp(1.2rem, 2.6vw, 1.8rem); white-space: pre-wrap; word-break: break-word; padding: .6rem .4rem; line-height: 1.5; }
+
+/* bits */
+.wall.bits { gap: 0; }
+.wall.bits .grp { display: inline-flex; margin: 0 0 3px 0; position: relative; transition: margin .35s; }
+.wall.bits.grouped .grp { margin: 0 9px 16px 0; outline: 2px solid var(--pink-ink); outline-offset: 1px; }
+.wall.bits.grouped .grp::after { content: attr(data-b); position: absolute; left: 0; right: 0; top: 100%; text-align: center; font-size: 10px; font-weight: 700; color: var(--pink-ink); line-height: 14px; }
+.bit { width: 15px; height: 20px; font-size: 12px; line-height: 20px; text-align: center; border: 1px solid var(--rule-soft); color: var(--muted); background: var(--paper); }
+.bit.one { background: var(--ink); color: var(--paper); border-color: var(--ink); font-weight: 700; }
+
+/* tokens (bytes and merged) */
+.tok { min-width: 44px; height: 34px; padding: 0 5px; font-size: 13px; line-height: 30px; text-align: center; border: 2px solid var(--rule); background: var(--paper); white-space: pre; position: relative; }
+.tok.minted { border-color: var(--ink); font-weight: 700; }
+.tok.c0 { background: #d5dcff; } .tok.c1 { background: #ffd3e6; } .tok.c2 { background: #cfeede; }
+.tok.c3 { background: #ffe0c2; } .tok.c4 { background: #e3d8fb; } .tok.c5 { background: #cdebf0; } .tok.c6 { background: #fff1a8; }
+.tok.fresh { box-shadow: 3px 3px 0 var(--ink); outline: 3px solid var(--pink); outline-offset: 0; z-index: 2; }
+.tok.next { border-style: dashed; border-color: var(--pink-ink); border-width: 2px; }
+.tok.next.a { border-right-width: 0; margin-right: -3px; } .tok.next.b { border-left-width: 0; }
+.tok.ghost { border: 1px dashed var(--rule); background: repeating-linear-gradient(135deg, transparent 0 5px, var(--rule-soft) 5px 7px); min-width: 44px; }
+.tok .raw { color: var(--neutral); font-size: 11px; }
+.wall-legend { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; font-size: .82rem; color: var(--muted); margin-top: .7rem; align-items: center; }
+.wall-legend i { display: inline-block; width: 22px; height: 15px; vertical-align: -3px; margin-right: .3rem; }
+.lg-next { border: 2px dashed var(--pink-ink); } .lg-fresh { border: 2px solid var(--ink); outline: 2px solid var(--pink); background: #ffd3e6; }
+.lg-ghost { border: 1px dashed var(--rule); background: repeating-linear-gradient(135deg, transparent 0 5px, var(--rule-soft) 5px 7px); }
+
+/* ===== LOWER PANELS ===== */
+.lower { display: grid; grid-template-columns: 1.1fr 1fr; gap: 1.1rem; margin-top: 1.2rem; align-items: start; }
+.panel { background: var(--panel); border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--pink); padding: .9rem 1rem 1rem; }
+.panel.b { box-shadow: 5px 5px 0 var(--blue); }
+.panel h2 { font-size: 1.15rem; font-weight: 800; font-stretch: 80%; display: inline; background: linear-gradient(transparent 55%, var(--yellow) 55%); }
+.panel p { margin-top: .55rem; font-size: .93rem; }
+.ledger { margin-top: .7rem; max-height: 300px; overflow: auto; font-family: var(--mono); font-size: .86rem; border-top: 1px solid var(--rule); }
+.ledger div { padding: .28rem .2rem; border-bottom: 1px solid var(--rule-soft); display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; }
+.ledger div.cur { background: var(--warn-bg); font-weight: 700; }
+.ledger .id { font-weight: 700; min-width: 2.6rem; }
+.ledger .cnt { color: var(--muted); margin-left: auto; }
+.ledger .empty { color: var(--muted); font-family: var(--font); }
+.try input { width: 100%; border: 2px solid var(--ink); background: var(--paper); padding: .55rem .7rem; font-family: var(--mono); font-size: 1rem; margin-top: .7rem; }
+.try .out { display: flex; flex-wrap: wrap; gap: 3px; margin-top: .7rem; font-family: var(--mono); min-height: 34px; }
+.try .res { font-size: .9rem; margin-top: .6rem; font-weight: 700; }
+.note { font-size: .86rem; color: var(--muted); margin-top: 1.3rem; max-width: 900px; }
+.note a, .panel a { color: var(--pink-ink); font-weight: 700; }
+
+@media (max-width: 900px) {
+  .meters { grid-template-columns: 1fr 1fr; } .meter.motto { grid-column: 1 / -1; }
+  .lower { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  header { padding: .6rem 1rem 1rem; }
+  .caption { font-size: .98rem; }
+  .tok { min-width: 36px; height: 30px; font-size: 11.5px; line-height: 26px; padding: 0 3px; } .tok.ghost { min-width: 36px; }
+  .bit { width: 11px; height: 17px; font-size: 10px; line-height: 17px; }
+  .wall.bits.grouped .grp { margin: 0 6px 15px 0; }
+  .controls .hint { display: none; }
+  .ribbon span { font-size: .8rem; padding: .35rem .3rem; }
+}
+
+/* ===== ALL DEMOS LINK (demo-kit.css block 2) ===== */
+.all-demos-link{position:absolute;top:1rem;left:1rem;z-index:9999;background:#fbf8f0;color:#1d2a6b;border:2px solid #1d2a6b;text-decoration:none;font:800 .95rem/1 'Bricolage Grotesque',system-ui,-apple-system,'Segoe UI',sans-serif;padding:.55rem .9rem;border-radius:0;box-shadow:3px 3px 0 #1d2a6b;display:inline-flex;align-items:center;gap:.4rem;transition:transform .12s,box-shadow .12s}
+.all-demos-link:hover{background:#ffe14d;transform:translate(-1px,-1px);box-shadow:4px 4px 0 #1d2a6b}
+@media (max-width:640px){.all-demos-link{position:static;display:inline-flex;margin:.6rem 0 .4rem .6rem;font-size:.85rem;padding:.45rem .7rem}}
+</style>
+</head>
+<body>
+<a class="all-demos-link" href="/">&larr; All Demos</a>
+<header>
+  <h1>From Bits to Tokens</h1>
+  <p class="sub">How a tokenizer learns its vocabulary, one merge at a time.</p>
+  <p class="brand">robert@barcik.training</p>
+</header>
+
+<main>
+  <div class="picker" role="group" aria-label="Choose a text">
+    <span class="lbl">Text:</span>
+    <button class="btn" data-corpus="en">English</button>
+    <button class="btn" data-corpus="cs">Česky</button>
+    <button class="btn" data-corpus="emoji">Emoji</button>
+    <button class="btn" data-corpus="custom">Your own text</button>
+    <span class="spacer"></span>
+    <span class="lbl">Show:</span>
+    <button class="btn" data-view="ids">Numbers</button>
+    <button class="btn" data-view="text">Text pieces</button>
+  </div>
+  <div id="custom-wrap">
+    <textarea id="custom" maxlength="240" spellcheck="false" aria-label="Your own text" placeholder="Type or paste a short text. Repetition makes the merges more interesting."></textarea>
+    <p id="custom-note">Up to 240 characters. Nothing leaves your browser.</p>
+  </div>
+
+  <div class="ribbon" id="ribbon" aria-hidden="true">
+    <span data-s="text">1 · Text</span><span data-s="bits">2 · Bits</span><span data-s="bytes">3 · Bytes</span><span data-s="bpe">4 · Byte Pair Encoding</span><span data-s="done">5 · Tokens</span>
+  </div>
+
+  <div class="meters">
+    <div class="meter"><div class="k">Sequence length</div><div class="v" id="m-len">0</div><div class="n" id="m-len-n"></div></div>
+    <div class="meter"><div class="k">Possible values (vocabulary)</div><div class="v" id="m-voc">0</div><div class="n" id="m-voc-n"></div></div>
+    <div class="meter motto"><div class="big">Neural networks prefer a <em>short sequence</em> with <em>many possible values</em>.</div></div>
+  </div>
+
+  <div class="caption" id="caption" aria-live="polite"></div>
+
+  <div class="controls">
+    <button class="btn nav" id="b-first" title="Back to the start (Home)" aria-label="First step">&#9198;</button>
+    <button class="btn nav" id="b-prev" title="Previous step (left arrow)" aria-label="Previous step">&#9664;</button>
+    <button class="btn primary" id="b-next" title="Next step (right arrow)">Next &#9654;</button>
+    <button class="btn" id="b-ten" title="Ten merges forward">+10</button>
+    <button class="btn nav" id="b-last" title="Jump to the end (End)" aria-label="Last step">&#9197;</button>
+    <button class="btn" id="b-play" title="Play or pause (space)">&#9654; Play</button>
+    <span class="stepno" id="stepno"></span>
+    <span class="hint">Keyboard: &larr; &rarr; step · Home / End · Space plays</span>
+  </div>
+
+  <div class="wallbox">
+    <div class="wall" id="wall"></div>
+    <div class="wall-legend" id="legend"></div>
+  </div>
+
+  <div class="lower">
+    <div class="panel">
+      <h2>Vocabulary: tokens minted so far</h2>
+      <p>Tokens 0–255 are the raw bytes. Every merge adds one new token on top.</p>
+      <div class="ledger" id="ledger"></div>
+    </div>
+    <div class="panel b try">
+      <h2>Tokenization is then fixed</h2>
+      <p>Once the merges are learned, any new text is split by replaying them in the same order. Try a word with the vocabulary learned <strong>up to the current step</strong>:</p>
+      <input id="try-in" type="text" maxlength="60" value="hello yellow" spellcheck="false" aria-label="Text to tokenize with the learned vocabulary">
+      <div class="out" id="try-out"></div>
+      <div class="res" id="try-res"></div>
+    </div>
+  </div>
+
+  <p class="note">This page runs real Byte Pair Encoding on the UTF-8 bytes of the text above: in every step it counts all neighbouring pairs, takes the most frequent one (on a tie, the pair that appears first in the text) and replaces it with a new token. It stops when no pair appears twice, or after 80 merges. Real tokenizers do the same on a huge body of text until the vocabulary has roughly 100,000 to 200,000 tokens. To see how a real model splits your text, try <a href="https://tiktokenizer.vercel.app" target="_blank" rel="noopener">Tiktokenizer</a>.</p>
+</main>
+
+<script>
+/*BPE-CORE-START*/
+// Pure logic, no DOM. Works on UTF-8 bytes.
+function utf8Bytes(str) {
+  var s = unescape(encodeURIComponent(str)), out = [];
+  for (var i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+  return out;
+}
+function bytesToText(bytes) { // returns null when the bytes are not complete UTF-8
+  var s = '';
+  for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  try { return decodeURIComponent(escape(s)); } catch (e) { return null; }
+}
+function mostFrequentPair(ids) { // {a, b, count} or null; ties go to the pair that appears first
+  var counts = {}, first = {}, best = null;
+  for (var i = 0; i + 1 < ids.length; i++) {
+    var k = ids[i] + ',' + ids[i + 1];
+    if (!(k in counts)) { counts[k] = 0; first[k] = i; }
+    counts[k]++;
+  }
+  for (var key in counts) {
+    if (!best || counts[key] > best.count || (counts[key] === best.count && first[key] < best.first)) {
+      best = { key: key, count: counts[key], first: first[key] };
+    }
+  }
+  if (!best) return null;
+  var p = best.key.split(',');
+  return { a: +p[0], b: +p[1], count: best.count };
+}
+function mergePair(ids, a, b, newId) { // left to right, non-overlapping
+  var out = [];
+  for (var i = 0; i < ids.length; i++) {
+    if (i + 1 < ids.length && ids[i] === a && ids[i + 1] === b) { out.push(newId); i++; }
+    else out.push(ids[i]);
+  }
+  return out;
+}
+function trainBPE(bytes, maxMerges) {
+  // states[k] = sequence after k merges; merges[k] = {id, a, b, count, before, after}
+  var ids = bytes.slice(), states = [ids], merges = [], vocab = {};
+  for (var i = 0; i < 256; i++) vocab[i] = [i];
+  for (var m = 0; m < maxMerges; m++) {
+    var p = mostFrequentPair(ids);
+    if (!p || p.count < 2) break;
+    var id = 256 + m, next = mergePair(ids, p.a, p.b, id);
+    vocab[id] = vocab[p.a].concat(vocab[p.b]);
+    merges.push({ id: id, a: p.a, b: p.b, count: p.count, before: ids.length, after: next.length });
+    ids = next; states.push(ids);
+  }
+  return { states: states, merges: merges, vocab: vocab };
+}
+function encodeWith(bytes, merges, upTo) { // replay the first `upTo` merges in order
+  var ids = bytes.slice();
+  for (var m = 0; m < upTo && m < merges.length; m++) ids = mergePair(ids, merges[m].a, merges[m].b, merges[m].id);
+  return ids;
+}
+function decodeIds(ids, vocab) {
+  var bytes = [];
+  for (var i = 0; i < ids.length; i++) bytes = bytes.concat(vocab[ids[i]]);
+  return bytes;
+}
+/*BPE-CORE-END*/
+
+(function () {
+  var CORPORA = {
+    en: 'hello hello! all the llamas yell hello. tall llamas, small llamas: all yell hello 🙂 hello 🙂',
+    cs: 'Žluťoučký kůň úpěl. Příliš žluťoučký kůň! Kůň úpěl, žluťoučký kůň úpěl příliš.',
+    emoji: '🙂🙂🙃 ok 🙂🙂🙃 ok 🙂🙂🙃 🚀 ok ok 🚀'
+  };
+  var MAX_MERGES = 80, MAX_BYTES = 400;
+  var $ = function (id) { return document.getElementById(id); };
+  var wall = $('wall'), caption = $('caption');
+  var S = { corpus: 'en', view: 'ids', step: 0, text: '', bytes: [], model: null, timer: null };
+  // steps: 0 text, 1 bits, 2 bits grouped, 3 bytes (= 0 merges), 3+k = after k merges
+  var FIRST_BYTES = 3;
+
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function lastStep() { return FIRST_BYTES + S.model.merges.length; }
+  function show(piece) { // make whitespace visible
+    return piece.replace(/ /g, '␣').replace(/\n/g, '↵').replace(/\t/g, '⇥');
+  }
+  function pieceOf(id) { // readable text of a token, or its bytes in hex when it is only part of a character
+    var bytes = S.model.vocab[id], t = bytesToText(bytes);
+    if (t !== null) return { text: show(t), raw: false };
+    return { text: bytes.map(function (b) { return (b < 16 ? '0' : '') + b.toString(16).toUpperCase(); }).join(' '), raw: true };
+  }
+  function label(id) { var p = pieceOf(id); return p.raw ? 'bytes ' + p.text : '“' + p.text + '”'; }
+  function fmt(n) { return n.toLocaleString('en-US'); }
+
+  function load(text) {
+    var bytes = utf8Bytes(text), cut = false;
+    while (bytes.length > MAX_BYTES) { text = Array.from(text).slice(0, -1).join(''); bytes = utf8Bytes(text); cut = true; }
+    S.text = text; S.bytes = bytes; S.model = trainBPE(bytes, MAX_MERGES);
+    $('custom-note').textContent = cut ? 'Shortened to ' + MAX_BYTES + ' bytes so the wall of bits stays readable.' : 'Up to 240 characters. Nothing leaves your browser.';
+  }
+
+  function tokCell(id, cls) {
+    var minted = id >= 256, p = pieceOf(id);
+    var c = 'tok' + (minted ? ' minted c' + ((id - 256) % 7) : '') + (cls ? ' ' + cls : '');
+    var inner = S.view === 'ids' ? id : (p.raw ? '<span class="raw">' + esc(p.text) + '</span>' : esc(p.text));
+    var title = S.view === 'ids' ? label(id) : 'token ' + id;
+    return '<span class="' + c + '" title="' + esc(title) + '">' + inner + '</span>';
+  }
+
+  function renderWall() {
+    var st = S.step, html = '';
+    wall.className = 'wall';
+    if (st === 0) {
+      wall.className = 'wall text';
+      wall.textContent = S.text || ' ';
+      return;
+    }
+    if (st === 1 || st === 2) {
+      wall.className = 'wall bits' + (st === 2 ? ' grouped' : '');
+      for (var i = 0; i < S.bytes.length; i++) {
+        var b = S.bytes[i], g = '';
+        for (var k = 7; k >= 0; k--) { var bit = (b >> k) & 1; g += '<span class="bit' + (bit ? ' one' : '') + '">' + bit + '</span>'; }
+        html += '<span class="grp" data-b="' + b + '">' + g + '</span>';
+      }
+      wall.innerHTML = html;
+      return;
+    }
+    var k2 = st - FIRST_BYTES, ids = S.model.states[k2];
+    var done = S.model.merges[k2 - 1], next = S.model.merges[k2];
+    for (var j = 0; j < ids.length; j++) {
+      var cls = '';
+      if (done && ids[j] === done.id) cls = 'fresh';
+      if (next && ids[j] === next.a && ids[j + 1] === next.b) { html += tokCell(ids[j], (cls + ' next a').trim()) + tokCell(ids[j + 1], (done && ids[j + 1] === done.id ? 'fresh ' : '') + 'next b'); j++; continue; }
+      html += tokCell(ids[j], cls);
+    }
+    for (var q = ids.length; q < S.bytes.length; q++) html += '<span class="tok ghost" aria-hidden="true"></span>';
+    wall.innerHTML = html;
+  }
+
+  function renderCaption() {
+    var st = S.step, n = S.bytes.length, c = '';
+    var chars = Array.from(S.text).length;
+    if (st === 0) c = '<span>This is the text as we see it: <b>' + fmt(chars) + ' characters</b>. A computer cannot store letters. Everything has to happen in just two symbols: <b>0</b> and <b>1</b>.</span>';
+    else if (st === 1) c = '<span>The same text as the computer stores it (UTF-8): <b>' + fmt(n * 8) + ' bits</b>. Only <b>2</b> possible values, and a very long sequence. Far too long for a neural network to read.</span>';
+    else if (st === 2) c = '<span>Group every <b>8 bits into 1 byte</b>. The number under each group is the value of that byte (0–255). A plain letter such as <code>h</code> is 1 byte, an accented letter is 2, an emoji is 4.</span>';
+    else {
+      var k = st - FIRST_BYTES, done = S.model.merges[k - 1], next = S.model.merges[k];
+      if (k === 0) c = '<span><b>' + fmt(n) + ' bytes</b>: the sequence is <b>1/8</b> as long and each position has <b>256</b> possible values. Now Byte Pair Encoding starts: find the pair of neighbours that appears most often.' + nextText(next) + '</span>';
+      else {
+        c = '<span>Pair <code>' + done.a + ' ' + done.b + '</code> (' + label(done.a) + ' + ' + label(done.b) + ') appeared <b>' + done.count + '×</b> → minted new token <b>' + done.id + '</b> = ' + label(done.id) + '. Length <b>' + done.before + ' → ' + done.after + '</b>.' + (next ? nextText(next) : '') + '</span>';
+        if (!next) c = c.replace('</span>', ' <b>' + (S.model.merges.length >= MAX_MERGES ? 'We stop here after ' + MAX_MERGES + ' merges.' : 'No pair appears twice any more, so we stop.') + '</b> The vocabulary is now frozen: ' + fmt(S.bytes.length) + ' bytes became <b>' + fmt(done.after) + ' tokens</b>.</span>');
+      }
+      if (k === 0 && !next) c = '<span><b>' + fmt(n) + ' bytes</b>. No pair of neighbours appears twice in this text, so Byte Pair Encoding has nothing to merge. Try a text with some repetition.</span>';
+    }
+    caption.innerHTML = c;
+  }
+  function nextText(next) {
+    if (!next) return '';
+    return ' Next: <code>' + next.a + ' ' + next.b + '</code> (' + label(next.a) + ' + ' + label(next.b) + '), ' + next.count + '×, marked with a dashed frame.';
+  }
+
+  function renderMeters() {
+    var st = S.step, n = S.bytes.length, len, voc, ln = '', vn = '';
+    if (st === 0) { len = Array.from(S.text).length; voc = '?'; ln = 'characters'; vn = 'letters, accents, emoji…'; }
+    else if (st <= 2) { len = n * 8; voc = 2; ln = 'bits'; vn = '0 or 1'; }
+    else {
+      var k = st - FIRST_BYTES; len = S.model.states[k].length; voc = 256 + k;
+      ln = k === 0 ? 'bytes · 1/8 of the bits' : '<span class="arrow-down">▼ ' + Math.round((1 - len / n) * 100) + '% shorter than the bytes</span>';
+      vn = k === 0 ? '0–255' : '<span class="arrow-up">▲ 256 bytes + ' + k + ' minted</span>';
+    }
+    $('m-len').textContent = fmt(len); $('m-len-n').innerHTML = ln;
+    $('m-voc').textContent = typeof voc === 'number' ? fmt(voc) : voc; $('m-voc-n').innerHTML = vn;
+  }
+
+  function renderRibbon() {
+    var st = S.step, cur = st === 0 ? 'text' : st <= 2 ? 'bits' : st === FIRST_BYTES ? 'bytes' : (st === lastStep() ? 'done' : 'bpe');
+    if (st === FIRST_BYTES && S.model.merges.length === 0) cur = 'bytes';
+    var order = ['text', 'bits', 'bytes', 'bpe', 'done'], seen = true;
+    Array.prototype.forEach.call($('ribbon').children, function (el) {
+      var s = el.getAttribute('data-s');
+      el.className = s === cur ? 'on' : (order.indexOf(s) < order.indexOf(cur) ? 'done' : '');
+    });
+  }
+
+  function renderLedger() {
+    var k = Math.max(0, S.step - FIRST_BYTES), html = '';
+    for (var m = k - 1; m >= 0; m--) {
+      var g = S.model.merges[m];
+      html += '<div class="' + (m === k - 1 ? 'cur' : '') + '"><span class="id">' + g.id + '</span><span>= ' + g.a + ' + ' + g.b + '</span><span>' + esc(label(g.id)) + '</span><span class="cnt">' + g.count + '×</span></div>';
+    }
+    $('ledger').innerHTML = html || '<div class="empty">Nothing minted yet. The vocabulary is just the 256 byte values.</div>';
+  }
+
+  function renderTry() {
+    var k = Math.max(0, S.step - FIRST_BYTES), txt = $('try-in').value;
+    var bytes = utf8Bytes(txt), ids = encodeWith(bytes, S.model.merges, k), html = '';
+    for (var i = 0; i < ids.length; i++) html += tokCell(ids[i], '');
+    $('try-out').innerHTML = html;
+    $('try-res').textContent = txt ? bytes.length + ' bytes → ' + ids.length + ' token' + (ids.length === 1 ? '' : 's') + ' with ' + k + ' merge' + (k === 1 ? '' : 's') + ' learned' : '';
+  }
+
+  function renderLegend() {
+    var st = S.step, h = '';
+    if (st >= FIRST_BYTES) {
+      h = '<span><i class="lg-next"></i>most frequent pair, merged in the next step</span><span><i class="lg-fresh"></i>token minted in this step</span><span><i class="lg-ghost"></i>positions saved compared with the bytes</span>';
+    } else if (st > 0) h = '<span><i style="background:var(--ink)"></i>1</span><span><i style="background:var(--paper);border:1px solid var(--rule)"></i>0</span>';
+    $('legend').innerHTML = h;
+  }
+
+  function render() {
+    renderWall(); renderCaption(); renderMeters(); renderRibbon(); renderLedger(); renderTry(); renderLegend();
+    $('stepno').textContent = 'Step ' + (S.step + 1) + ' / ' + (lastStep() + 1);
+    $('b-prev').disabled = $('b-first').disabled = S.step === 0;
+    $('b-next').disabled = $('b-last').disabled = $('b-ten').disabled = S.step === lastStep();
+    Array.prototype.forEach.call(document.querySelectorAll('[data-corpus]'), function (b) { b.classList.toggle('on', b.getAttribute('data-corpus') === S.corpus); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-view]'), function (b) { b.classList.toggle('on', b.getAttribute('data-view') === S.view); });
+    $('custom-wrap').classList.toggle('show', S.corpus === 'custom');
+    var h = '#text=' + S.corpus + '&step=' + S.step + (S.view === 'text' ? '&view=text' : '');
+    if (location.hash !== h) { try { history.replaceState(null, '', h); } catch (e) { /* file:// in some browsers */ } }
+  }
+
+  function go(step) { S.step = Math.max(0, Math.min(lastStep(), step)); render(); }
+  function stop() { if (S.timer) { clearInterval(S.timer); S.timer = null; $('b-play').innerHTML = '&#9654; Play'; } }
+  function play() {
+    if (S.timer) { stop(); return; }
+    if (S.step === lastStep()) go(0);
+    $('b-play').innerHTML = '&#10073;&#10073; Pause';
+    S.timer = setInterval(function () { if (S.step >= lastStep()) stop(); else go(S.step + 1); }, 900);
+  }
+  function setCorpus(name) {
+    stop(); S.corpus = name;
+    load(name === 'custom' ? ($('custom').value || 'banana bandana banana') : CORPORA[name]);
+    if (name === 'custom' && !$('custom').value) $('custom').value = S.text;
+    go(0);
+  }
+
+  $('b-next').onclick = function () { stop(); go(S.step + 1); };
+  $('b-prev').onclick = function () { stop(); go(S.step - 1); };
+  $('b-first').onclick = function () { stop(); go(0); };
+  $('b-last').onclick = function () { stop(); go(lastStep()); };
+  $('b-ten').onclick = function () { stop(); go(Math.max(S.step, FIRST_BYTES) + 10); };
+  $('b-play').onclick = play;
+  Array.prototype.forEach.call(document.querySelectorAll('[data-corpus]'), function (b) { b.onclick = function () { setCorpus(b.getAttribute('data-corpus')); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-view]'), function (b) { b.onclick = function () { S.view = b.getAttribute('data-view'); render(); }; });
+  $('custom').addEventListener('input', function () { stop(); load($('custom').value); go(Math.min(S.step, lastStep())); });
+  $('try-in').addEventListener('input', renderTry);
+  document.addEventListener('keydown', function (e) {
+    var t = e.target.tagName;
+    if (t === 'TEXTAREA' || t === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') { stop(); go(S.step + 1); e.preventDefault(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { stop(); go(S.step - 1); e.preventDefault(); }
+    else if (e.key === 'Home') { stop(); go(0); e.preventDefault(); }
+    else if (e.key === 'End') { stop(); go(lastStep()); e.preventDefault(); }
+    else if (e.key === ' ') { play(); e.preventDefault(); }
+  });
+
+  // start: read #text=…&step=…&view=… so a state can be bookmarked
+  var q = {};
+  location.hash.replace(/^#/, '').split('&').forEach(function (kv) { var p = kv.split('='); if (p[0]) q[p[0]] = p[1]; });
+  if (q.view === 'text') S.view = 'text';
+  S.corpus = CORPORA[q.text] ? q.text : 'en';
+  load(CORPORA[S.corpus]);
+  go(parseInt(q.step, 10) || 0);
+})();
+</script>
+
+<!-- AI transparency notice (Art 50 EU AI Act, voluntary) -->
+<details class="ai-transparency-pill" id="ai-transparency" lang="en"><summary aria-label="AI transparency notice"><svg class="ait-icon" viewBox="85 96 374 374" aria-hidden="true" focusable="false"><defs><mask id="ait-m-p"><rect width="566.93" height="566.93" fill="#000"/><circle cx="272.03" cy="283.47" r="182.75" fill="#fff"/><path fill="#000" d="M170.79,353.74c-1.08,0-2.05-.43-2.92-1.31-.88-.87-1.31-1.84-1.31-2.92,0-.67.07-1.27.2-1.81l47.34-129.32c.4-1.48,1.24-2.79,2.52-3.93,1.27-1.14,3.05-1.71,5.34-1.71h29.81c2.28,0,4.06.57,5.34,1.71,1.27,1.14,2.11,2.45,2.52,3.93l47.14,129.32c.27.54.4,1.14.4,1.81,0,1.08-.44,2.05-1.31,2.92s-1.91,1.31-3.12,1.31h-24.78c-2.01,0-3.52-.5-4.53-1.51-1.01-1.01-1.65-1.91-1.91-2.72l-7.86-20.55h-53.78l-7.65,20.55c-.27.81-.88,1.71-1.81,2.72-.94,1.01-2.55,1.51-4.83,1.51h-24.78ZM218.13,299.96h37.47l-18.93-53.18-18.53,53.18Z"/><path fill="#000" d="M328.11,353.74c-1.48,0-2.69-.47-3.63-1.41-.94-.94-1.41-2.15-1.41-3.63v-130.93c0-1.48.47-2.68,1.41-3.63s2.15-1.41,3.63-1.41h26.99c1.48,0,2.68.47,3.63,1.41.94.94,1.41,2.15,1.41,3.63v130.93c0,1.48-.47,2.69-1.41,3.63-.94.94-2.15,1.41-3.63,1.41h-26.99Z"/></mask></defs><rect width="566.93" height="566.93" fill="currentColor" opacity=".5" mask="url(#ait-m-p)"/></svg><span>AI transparency</span></summary><div class="ait-panel"><p>This demo is a scripted, self-contained browser simulation. Nothing you type is sent to an AI model and no live AI system runs behind it, even where it plays one. Its code and copy were built with generative AI (Anthropic&rsquo;s Claude) and reviewed by Robert Barcik, who is responsible for what is published (LearningDoe s.r.o.). Disclosed in the spirit of Article&nbsp;50 of the EU AI Act.</p></div></details>
+<style>
+.ai-transparency-pill{position:fixed;right:.75rem;bottom:.75rem;z-index:2147483000;font:600 12px/1.45 'Bricolage Grotesque',system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#f3efe4}
+.ai-transparency-pill summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;padding:.3rem .65rem .3rem .45rem;border-radius:0;background:#1d2a6b;border:2px solid #f3efe4;box-shadow:2px 2px 0 #1d2a6b;opacity:.92;transition:opacity .15s}
+.ai-transparency-pill summary::-webkit-details-marker{display:none}
+.ai-transparency-pill summary:hover,.ai-transparency-pill[open] summary{opacity:1}
+.ai-transparency-pill .ait-icon{width:1.1rem;height:1.1rem;color:#fff}
+.ai-transparency-pill .ait-panel{position:absolute;right:0;bottom:calc(100% + .5rem);width:min(22rem,calc(100vw - 1.5rem));padding:.85rem 1rem;border-radius:0;background:#1d2a6b;border:2px solid #f3efe4;box-shadow:5px 5px 0 #ff5fa2;text-align:left;font-weight:400}
+.ai-transparency-pill .ait-panel p{margin:0}
+@media print{.ai-transparency-pill{display:none}}
+</style>
+</body>
+</html>

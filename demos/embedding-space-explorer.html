@@ -681,6 +681,7 @@
     }
 
     // Draw dots and labels
+    const labelQueue = [];
     visible.forEach(w => {
       const isSelected = w.word === selectedWord;
       const isNeighbor = neighbors.some(n => n.word === w.word);
@@ -718,22 +719,46 @@
         ctx.stroke();
       }
 
-      // Label
+      labelQueue.push({ w, r, isSelected });
+    });
+
+    // Labels: drawn after all dots, each one placed where it covers the fewest dots and other labels
+    const placed = [];
+    const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
+                              Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    labelQueue.sort((a, b) => (b.isSelected - a.isSelected));
+    labelQueue.forEach(({ w, r, isSelected }) => {
       ctx.font = isSelected ? "800 12px 'Bricolage Grotesque', -apple-system, BlinkMacSystemFont, sans-serif" :
                               "500 11px 'Bricolage Grotesque', -apple-system, BlinkMacSystemFont, sans-serif";
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-
-      // Text background for readability
       const text = w.word;
-      const tm = ctx.measureText(text);
-      const tx = w.x;
-      const ty = w.y - r - 3;
+      const tw = ctx.measureText(text).width + 4, th = 13, g = r + 3;
+      // candidate boxes (top-left corner): above, below, right, left, then the four diagonals
+      const cands = [
+        [w.x - tw / 2, w.y - g - th], [w.x - tw / 2, w.y + g],
+        [w.x + g, w.y - th / 2], [w.x - g - tw, w.y - th / 2],
+        [w.x + g - 2, w.y - g - th + 4], [w.x - g - tw + 2, w.y - g - th + 4],
+        [w.x + g - 2, w.y + g - 4], [w.x - g - tw + 2, w.y + g - 4]
+      ];
+      let best = null;
+      cands.forEach(([bx, by], i) => {
+        const box = { x: bx, y: by, w: tw, h: th };
+        let cost = i * 0.5; // mild preference for the earlier positions
+        placed.forEach(p => { cost += overlap(box, p) * 3; });
+        visible.forEach(o => {
+          if (o === w) return;
+          cost += overlap(box, { x: o.x - 7, y: o.y - 7, w: 14, h: 14 }) * 2;
+        });
+        if (bx < 2 || by < 2 || bx + tw > 798 || by + th > 598) cost += 500;
+        if (!best || cost < best.cost) best = { box, cost };
+      });
+      const b = best.box;
+      placed.push(b);
       ctx.fillStyle = 'rgba(251,248,240,0.88)';
-      ctx.fillRect(tx - tm.width / 2 - 2, ty - 11, tm.width + 4, 13);
-
-      ctx.fillStyle = isSelected ? '#1d2a6b' : '#1d2a6b';
-      ctx.fillText(text, tx, ty);
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = '#1d2a6b';
+      ctx.fillText(text, b.x + b.w / 2, b.y + th - 2);
     });
 
     // Vector arithmetic crosshair + result

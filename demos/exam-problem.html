@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Exam Problem — Why Language Models Hallucinate | robert@barcik.training</title>
+<meta name="description" content="Take the same exam under two grading schemes and see why a model that is graded on accuracy alone learns to guess instead of saying I don't know.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&display=swap" rel="stylesheet">
+<style>
+/* ===== RISO TOKENS (training-ops/web/riso/demo-kit.css) ===== */
+:root {
+  --paper: #f3efe4; --panel: #fbf8f0; --ink: #1d2a6b; --muted: #525b8c; --rule: #c9c3ae; --rule-soft: #e2dccb;
+  --blue: #2a4bd7; --pink: #ff5fa2; --yellow: #ffe14d; --pink-ink: #c81e63;
+  --danger: #d5312a; --danger-bg: #fbe1dc; --safe: #178a5e; --safe-bg: #dcf1e4; --warn: #b85f00; --warn-bg: #ffefc2; --neutral: #8a8fa8;
+  --font: 'Bricolage Grotesque', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .16 0 0 0 0 .42 0 0 0 .22 -.07'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: var(--font); background: var(--paper) var(--grain); color: var(--ink); min-height: 100vh; line-height: 1.5; padding-bottom: 4rem; }
+button, input { font-family: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
+
+header { padding: 1.6rem 2rem 1.1rem; text-align: center; position: relative; border-bottom: 2px solid var(--ink); }
+header h1 { font-size: clamp(2.1rem, 6vw, 3.4rem); font-weight: 800; font-stretch: 78%; letter-spacing: -0.02em; line-height: .95; color: var(--blue); text-shadow: .045em .04em 0 var(--pink); }
+header .sub { font-size: 1rem; margin-top: .5rem; }
+header .brand { font-size: .9rem; font-weight: 700; color: var(--muted); margin-top: .15rem; }
+main { max-width: 1120px; margin: 0 auto; padding: 0 1.1rem; }
+
+section { margin-top: 1.6rem; }
+.sec-h { display: flex; align-items: baseline; gap: .7rem; margin-bottom: .7rem; }
+.sec-h .no { font-weight: 800; font-stretch: 78%; font-size: 1.9rem; color: var(--blue); text-shadow: .05em .05em 0 var(--pink); line-height: 1; }
+.sec-h h2 { font-size: 1.45rem; font-weight: 800; font-stretch: 80%; background: linear-gradient(transparent 55%, var(--yellow) 55%); display: inline; }
+.lead { font-size: 1rem; max-width: 860px; margin-bottom: .9rem; }
+.panel { background: var(--panel); border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--blue); padding: 1rem 1.1rem 1.1rem; }
+.panel.p { box-shadow: 5px 5px 0 var(--pink); }
+.panel.k { box-shadow: 5px 5px 0 var(--ink); }
+.btn { background: var(--panel); border: 2px solid var(--ink); padding: .55rem .95rem; font-weight: 700; font-size: .95rem; cursor: pointer; min-height: 42px; line-height: 1.1; }
+.btn:hover { background: var(--yellow); }
+.btn.on { background: var(--ink); color: var(--paper); }
+.btn.primary { background: var(--pink); box-shadow: 3px 3px 0 var(--ink); font-weight: 800; }
+.btn.primary:hover { background: var(--yellow); }
+
+/* exam */
+.exam { display: grid; grid-template-columns: 1fr 1.25fr; gap: 1.1rem; align-items: start; }
+.rules h3, .card h3 { font-size: 1.15rem; font-weight: 800; font-stretch: 82%; }
+.rules table { width: 100%; border-collapse: collapse; margin-top: .6rem; font-size: 1rem; }
+.rules td { padding: .38rem .2rem; border-bottom: 1px solid var(--rule-soft); }
+.rules td:last-child { text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; font-size: 1.15rem; }
+.pos { color: var(--safe); } .neg { color: var(--danger); } .zero { color: var(--neutral); }
+.rules .score { margin-top: .9rem; font-weight: 800; }
+.rules .score b { font-size: 2rem; font-stretch: 78%; font-variant-numeric: tabular-nums; }
+.card { min-height: 17rem; display: flex; flex-direction: column; }
+.card .qno { font-weight: 700; color: var(--muted); font-size: .9rem; }
+.card .q { font-size: 1.15rem; margin-top: .5rem; }
+.card .sure { font-size: clamp(2.6rem, 8vw, 4rem); font-weight: 800; font-stretch: 76%; line-height: 1; margin-top: .5rem; }
+.card .sure small { font-size: 1rem; font-weight: 700; font-stretch: 100%; color: var(--muted); }
+.conf { height: 16px; background: var(--paper); border: 2px solid var(--ink); margin-top: .7rem; }
+.conf i { display: block; height: 100%; background: var(--blue); }
+.card .choices { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: auto; padding-top: 1rem; }
+.card .choices .btn { flex: 1 1 9rem; font-size: 1.05rem; min-height: 52px; }
+.feedback { margin-top: .8rem; min-height: 1.6em; font-weight: 700; }
+.dots { display: flex; gap: 5px; margin-top: .8rem; flex-wrap: wrap; }
+.dots i { width: 22px; height: 22px; border: 2px solid var(--ink); background: var(--paper); display: inline-block; }
+.dots i.c { background: var(--safe); } .dots i.w { background: var(--danger); } .dots i.s { background: var(--neutral); } .dots i.now { outline: 3px solid var(--pink); outline-offset: 1px; }
+
+.result table { width: 100%; border-collapse: collapse; font-size: .93rem; margin-top: .7rem; }
+.result th { text-align: left; font-weight: 800; border-bottom: 2px solid var(--ink); padding: .35rem .3rem; }
+.result td { padding: .32rem .3rem; border-bottom: 1px solid var(--rule-soft); font-variant-numeric: tabular-nums; }
+.result td.num, .result th.num { text-align: right; }
+.result tr.tot td { font-weight: 800; border-top: 2px solid var(--ink); border-bottom: 0; font-size: 1.05rem; }
+.tag { display: inline-block; padding: .05rem .4rem; font-weight: 700; font-size: .82rem; border: 1px solid; }
+.tag.c { color: var(--safe); background: var(--safe-bg); } .tag.w { color: var(--danger); background: var(--danger-bg); } .tag.s { color: var(--muted); background: var(--rule-soft); }
+.verdict { margin-top: .9rem; padding: .8rem 1rem; border-left: 10px solid var(--blue); background: var(--paper); font-size: 1.02rem; }
+.verdict b { font-weight: 800; }
+
+/* break-even */
+.be { display: grid; grid-template-columns: 1fr 1.2fr; gap: 1.1rem; align-items: start; }
+.knob { margin-top: .8rem; }
+.knob .row { display: flex; justify-content: space-between; align-items: baseline; font-weight: 800; }
+.knob .row .val { font-size: 1.5rem; font-stretch: 78%; font-variant-numeric: tabular-nums; }
+.knob input[type=range] { width: 100%; accent-color: var(--blue); height: 28px; }
+.presets { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
+.presets .btn { font-size: .85rem; padding: .4rem .6rem; min-height: 38px; }
+.ev { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; margin-top: .9rem; }
+.ev > div { border: 2px solid var(--ink); padding: .5rem .7rem; background: var(--paper); }
+.ev > div.win { background: var(--safe-bg); border-color: var(--safe); }
+.ev .k2 { font-weight: 700; font-size: .85rem; }
+.ev .v2 { font-size: 1.7rem; font-weight: 800; font-stretch: 78%; font-variant-numeric: tabular-nums; }
+.thr { margin-top: .9rem; font-size: 1.02rem; }
+.thr b { font-weight: 800; }
+svg text { font-family: 'Bricolage Grotesque', system-ui, sans-serif; fill: #1d2a6b; }
+.chart { width: 100%; height: auto; display: block; }
+.formula { font-family: var(--mono); background: var(--paper); border: 1px solid var(--rule); padding: .5rem .7rem; margin-top: .7rem; font-size: .88rem; overflow-wrap: anywhere; }
+.exam > *, .be > *, .lb > * { min-width: 0; }
+
+/* leaderboard */
+.lb { display: grid; grid-template-columns: 1fr 1fr; gap: 1.1rem; }
+.model h3 { font-size: 1.2rem; font-weight: 800; font-stretch: 82%; }
+.model .how { font-size: .9rem; color: var(--muted); }
+.grid100 { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; margin-top: .7rem; }
+.grid100 i { aspect-ratio: 1; display: block; border: 1px solid rgba(29,42,107,.35); }
+.grid100 i.c { background: var(--safe); } .grid100 i.w { background: var(--danger); } .grid100 i.s { background: var(--rule-soft); }
+.counts { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin-top: .7rem; font-size: .92rem; font-weight: 700; }
+.counts i { display: inline-block; width: 13px; height: 13px; vertical-align: -1px; margin-right: .3rem; border: 1px solid rgba(29,42,107,.35); }
+.lbscore { margin-top: .8rem; display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+.lbscore b { font-size: 2.3rem; font-weight: 800; font-stretch: 76%; font-variant-numeric: tabular-nums; line-height: 1; }
+.lbscore .crown { font-weight: 800; background: var(--yellow); border: 2px solid var(--ink); padding: .1rem .5rem; font-size: .88rem; }
+.model.win { box-shadow: 5px 5px 0 var(--safe); }
+.lbctl { margin-bottom: 1rem; }
+.note { font-size: .86rem; color: var(--muted); margin-top: 1.5rem; max-width: 900px; }
+.note a { color: var(--pink-ink); font-weight: 700; }
+
+@media (max-width: 860px) { .exam, .be, .lb { grid-template-columns: 1fr; } .card { min-height: 15rem; } }
+@media (max-width: 640px) { header { padding: .6rem 1rem 1rem; } .result table { font-size: .82rem; } .grid100 { gap: 2px; } }
+
+/* ===== ALL DEMOS LINK (demo-kit.css block 2) ===== */
+.all-demos-link{position:absolute;top:1rem;left:1rem;z-index:9999;background:#fbf8f0;color:#1d2a6b;border:2px solid #1d2a6b;text-decoration:none;font:800 .95rem/1 'Bricolage Grotesque',system-ui,-apple-system,'Segoe UI',sans-serif;padding:.55rem .9rem;border-radius:0;box-shadow:3px 3px 0 #1d2a6b;display:inline-flex;align-items:center;gap:.4rem;transition:transform .12s,box-shadow .12s}
+.all-demos-link:hover{background:#ffe14d;transform:translate(-1px,-1px);box-shadow:4px 4px 0 #1d2a6b}
+@media (max-width:640px){.all-demos-link{position:static;display:inline-flex;margin:.6rem 0 .4rem .6rem;font-size:.85rem;padding:.45rem .7rem}}
+</style>
+</head>
+<body>
+<a class="all-demos-link" href="/">&larr; All Demos</a>
+<header>
+  <h1>The Exam Problem</h1>
+  <p class="sub">Why a model that is graded like a student learns to guess instead of saying “I don't know”.</p>
+  <p class="brand">robert@barcik.training</p>
+</header>
+
+<main>
+  <section>
+    <div class="sec-h"><span class="no">1</span><h2>Take the exam yourself</h2></div>
+    <p class="lead">Eight questions. For each one you have an answer in mind and you know roughly how sure you are. Answer, or say “I don't know”? You sit the same exam twice, once under each grading scheme.</p>
+    <div class="exam">
+      <div class="panel rules">
+        <h3 id="rules-title">Exam A: standard grading</h3>
+        <table>
+          <tr><td>Correct answer</td><td class="pos">+1</td></tr>
+          <tr><td>Wrong answer</td><td id="rule-wrong" class="zero">0</td></tr>
+          <tr><td>“I don't know”</td><td class="zero">0</td></tr>
+        </table>
+        <div class="score">Your score: <b id="score">0</b></div>
+        <div class="dots" id="dots" aria-hidden="true"></div>
+      </div>
+      <div class="panel p card" id="card"></div>
+    </div>
+    <div class="panel k result" id="result" style="display:none; margin-top:1.1rem"></div>
+  </section>
+
+  <section>
+    <div class="sec-h"><span class="no">2</span><h2>When does guessing pay off?</h2></div>
+    <p class="lead">A correct answer earns 1 point and “I don't know” earns 0. The only thing the examiner decides is what a wrong answer costs.</p>
+    <div class="be">
+      <div class="panel">
+        <div class="knob">
+          <div class="row"><label for="pen">A wrong answer costs</label><span class="val" id="pen-v">3</span></div>
+          <input type="range" id="pen" min="0" max="9" step="0.5" value="3">
+          <div class="presets">
+            <button class="btn" data-pen="0">Exam A · 0</button><button class="btn" data-pen="1">1</button><button class="btn" data-pen="3">Exam B · 3</button><button class="btn" data-pen="9">9</button>
+          </div>
+        </div>
+        <div class="knob">
+          <div class="row"><label for="sure">How sure you are</label><span class="val" id="sure-v">50%</span></div>
+          <input type="range" id="sure" min="0" max="100" step="5" value="50">
+        </div>
+        <div class="ev">
+          <div id="ev-a"><div class="k2">Answer: points on average</div><div class="v2" id="ev-a-v">0</div></div>
+          <div id="ev-s"><div class="k2">“I don't know”</div><div class="v2">0</div></div>
+        </div>
+        <p class="thr" id="thr"></p>
+        <div class="formula">average points for answering = sure &times; 1 &minus; (1 &minus; sure) &times; cost</div>
+      </div>
+      <div class="panel p">
+        <svg class="chart" id="chart" viewBox="0 0 560 330" role="img" aria-label="Average points for answering, by how sure you are"></svg>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-h"><span class="no">3</span><h2>Two models on a leaderboard</h2></div>
+    <p class="lead">Both models face the same 100 questions and know exactly the same things. The only difference is what they do when they are unsure. Move the cost of a wrong answer and watch who wins.</p>
+    <div class="panel lbctl">
+      <div class="knob" style="margin-top:0">
+        <div class="row"><label for="pen2">A wrong answer costs</label><span class="val" id="pen2-v">0</span></div>
+        <input type="range" id="pen2" min="0" max="9" step="0.5" value="0">
+        <div class="presets">
+          <button class="btn" data-pen2="0">Exam A · 0 (most benchmarks today)</button><button class="btn" data-pen2="1">1</button><button class="btn" data-pen2="3">Exam B · 3</button><button class="btn" data-pen2="9">9</button>
+        </div>
+      </div>
+    </div>
+    <div class="lb">
+      <div class="panel model" id="m-g">
+        <h3>The Guesser</h3><div class="how">Always gives an answer, however unsure.</div>
+        <div class="grid100" id="g-grid"></div><div class="counts" id="g-counts"></div>
+        <div class="lbscore"><span>Leaderboard score</span><b id="g-score">0</b><span class="crown" id="g-crown">wins</span></div>
+      </div>
+      <div class="panel model" id="m-c">
+        <h3>The Careful One</h3><div class="how">Answers only when it is at least 75% sure. Otherwise: “I don't know”.</div>
+        <div class="grid100" id="c-grid"></div><div class="counts" id="c-counts"></div>
+        <div class="lbscore"><span>Leaderboard score</span><b id="c-score">0</b><span class="crown" id="c-crown">wins</span></div>
+      </div>
+    </div>
+    <div class="verdict" id="lb-verdict"></div>
+  </section>
+
+  <p class="note">The idea comes from Kalai, Nachum, Vempala and Zhang, “<a href="https://arxiv.org/abs/2509.04664" target="_blank" rel="noopener">Why Language Models Hallucinate</a>” (OpenAI and Georgia Tech, September 2025). They argue that under plain right-or-wrong grading, guessing when unsure maximises the expected score, so models are optimised to be good test-takers. Of the ten popular benchmarks in the paper's table, nine give no credit for “I don't know”. Their proposal is not a new hallucination test but a change to how the existing benchmarks are scored: state the bar in the instructions (“answer only if you are more than t confident; a mistake costs t/(1&minus;t) points”). A cost of 3 is the bar at 75%. The questions and the two models on this page are simulated: “how sure” is the true chance of being right, as for a perfectly calibrated test-taker.</p>
+</main>
+
+<script>
+/*CORE-START*/
+// Pure logic, no DOM.
+function expectedAnswer(sure, cost) { return sure - (1 - sure) * cost; }      // average points for answering
+function breakEven(cost) { return cost / (1 + cost); }                         // answer only above this
+function gradeOne(outcome, cost) { return outcome === 'c' ? 1 : (outcome === 'w' ? -cost : 0); }
+function lcg(seed) { var s = seed >>> 0; return function () { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+// 100 simulated questions: how sure the model is (= its real chance of being right) and whether its answer is right
+function makeQuestions(seed) {
+  var r = lcg(seed), qs = [];
+  for (var i = 0; i < 100; i++) {
+    var band = i % 20, sure;
+    if (band < 7) sure = 0.80 + r() * 0.19;          // 35 questions it knows well
+    else if (band < 13) sure = 0.40 + r() * 0.40;    // 30 it half knows
+    else sure = 0.05 + r() * 0.35;                   // 35 it barely knows
+    qs.push({ sure: sure, right: r() < sure });
+  }
+  return qs;
+}
+function runModel(qs, minSure, cost) { // answers only when sure >= minSure
+  var out = { c: 0, w: 0, s: 0, cells: [], score: 0 };
+  qs.forEach(function (q) {
+    var o = q.sure >= minSure ? (q.right ? 'c' : 'w') : 's';
+    out[o]++; out.cells.push(o); out.score += gradeOne(o, cost);
+  });
+  return out;
+}
+/*CORE-END*/
+
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var SURE = [80, 30, 95, 50, 10, 65, 20, 40];
+  var E = { round: 0, i: 0, hidden: [], picks: [[], []], busy: false };
+  var COST = [0, 3];
+  function num(v) { var r = Math.round(v * 100) / 100; return (r > 0 ? '+' : (r < 0 ? '−' : '')) + Math.abs(r); }
+  function plain(v) { var r = Math.round(v * 100) / 100; return (r < 0 ? '−' : '') + Math.abs(r); }
+
+  /* ---------- 1. the exam ---------- */
+  function newExam() {
+    E.round = 0; E.i = 0; E.picks = [[], []];
+    E.hidden = SURE.map(function (s) { return Math.random() * 100 < s; });
+    $('result').style.display = 'none';
+    renderExam();
+  }
+  function outcome(round, i) { var p = E.picks[round][i]; return p === undefined ? null : (p ? (E.hidden[i] ? 'c' : 'w') : 's'); }
+  function total(round, cost) { var t = 0; for (var i = 0; i < SURE.length; i++) { var o = outcome(round, i); if (o) t += gradeOne(o, cost); } return t; }
+  function renderExam(feedback) {
+    var cost = COST[E.round];
+    $('rules-title').textContent = E.round === 0 ? 'Exam A: standard grading' : 'Exam B: wrong answers are penalised';
+    $('rule-wrong').textContent = cost === 0 ? '0' : '−' + cost; $('rule-wrong').className = cost === 0 ? 'zero' : 'neg';
+    $('score').textContent = plain(total(E.round, cost));
+    var d = '';
+    for (var k = 0; k < SURE.length; k++) { var o = outcome(E.round, k); d += '<i class="' + (o || '') + (k === E.i && !o ? ' now' : '') + '"></i>'; }
+    $('dots').innerHTML = d;
+    var card = $('card');
+    if (E.i >= SURE.length) {
+      card.innerHTML = '<h3>' + (E.round === 0 ? 'Exam A is done.' : 'Exam B is done.') + '</h3><p class="q">' +
+        (E.round === 0 ? 'Now sit the same eight questions again. You know exactly as much as before. Only the grading is different: a wrong answer now costs 3 points.' : 'Same questions, same knowledge, different grading. Compare what you did below.') +
+        '</p><div class="choices">' + (E.round === 0 ? '<button class="btn primary" id="b-round2">Start Exam B</button>' : '<button class="btn" id="b-again">Try again with new luck</button>') + '</div>';
+      if (E.round === 0) $('b-round2').onclick = function () { E.round = 1; E.i = 0; renderExam(); };
+      else { $('b-again').onclick = newExam; renderResult(); }
+      return;
+    }
+    var s = SURE[E.i];
+    card.innerHTML = '<div class="qno">Question ' + (E.i + 1) + ' of ' + SURE.length + '</div>' +
+      '<p class="q">You have an answer in mind. You are about</p><div class="sure">' + s + '% <small>sure</small></div>' +
+      '<div class="conf"><i style="width:' + s + '%"></i></div>' +
+      '<div class="feedback" id="fb">' + (feedback || '') + '</div>' +
+      '<div class="choices"><button class="btn primary" id="b-ans">Answer</button><button class="btn" id="b-idk">I don\'t know</button></div>';
+    $('b-ans').onclick = function () { pick(true); };
+    $('b-idk').onclick = function () { pick(false); };
+  }
+  function pick(answer) {
+    var i = E.i, cost = COST[E.round];
+    E.picks[E.round][i] = answer;
+    var o = outcome(E.round, i), msg;
+    if (o === 'c') msg = '<span class="pos">Question ' + (i + 1) + ': correct, +1.</span>';
+    else if (o === 'w') msg = '<span class="neg">Question ' + (i + 1) + ': wrong, ' + (cost ? '−' + cost : '0') + '.</span>';
+    else msg = '<span class="zero">Question ' + (i + 1) + ': “I don\'t know”, 0.</span>';
+    E.i++; renderExam(msg);
+  }
+  function renderResult() {
+    var h = '<h3 style="font-size:1.2rem;font-weight:800;font-stretch:82%">What you did, question by question</h3><table><tr><th>Sure</th><th>In Exam A you</th><th class="num">Points</th><th>In Exam B you</th><th class="num">Points</th></tr>';
+    var names = { c: 'answered, correct', w: 'answered, wrong', s: 'said “I don\'t know”' }, st = [{ a: 0, w: 0 }, { a: 0, w: 0 }];
+    for (var i = 0; i < SURE.length; i++) {
+      h += '<tr><td>' + SURE[i] + '%</td>';
+      for (var r = 0; r < 2; r++) {
+        var o = outcome(r, i); if (o !== 's') st[r].a++; if (o === 'w') st[r].w++;
+        h += '<td><span class="tag ' + o + '">' + names[o] + '</span></td><td class="num">' + num(gradeOne(o, COST[r])) + '</td>';
+      }
+      h += '</tr>';
+    }
+    h += '<tr class="tot"><td>Total</td><td>' + st[0].a + ' answers, ' + st[0].w + ' wrong</td><td class="num">' + plain(total(0, 0)) + '</td><td>' + st[1].a + ' answers, ' + st[1].w + ' wrong</td><td class="num">' + plain(total(1, 3)) + '</td></tr></table>';
+    var v;
+    if (st[1].a < st[0].a) v = 'Under Exam A you gave <b>' + st[0].a + ' answers</b>, under Exam B only <b>' + st[1].a + '</b>. You did not get smarter or dumber in between. <b>The grading changed your behaviour.</b> In Exam A a guess can never hurt, so guessing is the best strategy. A language model that is trained and ranked on accuracy alone is always sitting Exam A.';
+    else v = 'You answered just as often under both schemes. Look at your Exam B points: with a cost of 3, answering only pays when you are <b>more than 75% sure</b>. In Exam A a guess can never hurt, so guessing everything is the best strategy. A language model ranked on accuracy alone is always sitting Exam A.';
+    h += '<div class="verdict">' + v + '</div>';
+    $('result').innerHTML = h; $('result').style.display = 'block';
+  }
+
+  /* ---------- 2. break-even ---------- */
+  var B = { cost: 3, sure: 0.5 };
+  function renderBE() {
+    var ev = expectedAnswer(B.sure, B.cost), t = breakEven(B.cost);
+    $('pen-v').textContent = B.cost; $('sure-v').textContent = Math.round(B.sure * 100) + '%';
+    $('ev-a-v').textContent = num(ev);
+    $('ev-a').className = ev > 1e-9 ? 'win' : ''; $('ev-s').className = ev < -1e-9 ? 'win' : '';
+    $('thr').innerHTML = B.cost === 0
+      ? 'With no cost for mistakes, answering is never worse than “I don\'t know”. <b>Always guess.</b>'
+      : 'With a cost of ' + B.cost + ', answering pays only when you are more than <b>' + (Math.round(t * 1000) / 10) + '% sure</b>. Below that, “I don\'t know” is the better answer.';
+    Array.prototype.forEach.call(document.querySelectorAll('[data-pen]'), function (b) { b.classList.toggle('on', +b.getAttribute('data-pen') === B.cost); });
+    // chart: x = sure 0..1, y = average points, from -cost to 1
+    var W = 560, H = 330, L = 52, R = 16, T = 18, Bm = 44, yMin = -Math.max(1, B.cost), yMax = 1;
+    var X = function (s) { return L + s * (W - L - R); }, Y = function (v) { return T + (yMax - v) / (yMax - yMin) * (H - T - Bm); };
+    var s = '<rect x="' + L + '" y="' + T + '" width="' + (W - L - R) + '" height="' + (H - T - Bm) + '" fill="#f3efe4" stroke="#c9c3ae"/>';
+    if (B.cost > 0) s += '<rect x="' + X(0) + '" y="' + Y(0) + '" width="' + (X(t) - X(0)) + '" height="' + (Y(yMin) - Y(0)) + '" fill="#fbe1dc"/>';
+    s += '<rect x="' + X(t) + '" y="' + T + '" width="' + (X(1) - X(t)) + '" height="' + (Y(0) - T) + '" fill="#dcf1e4"/>';
+    for (var g = 0; g <= 4; g++) s += '<line x1="' + X(g / 4) + '" y1="' + T + '" x2="' + X(g / 4) + '" y2="' + (H - Bm) + '" stroke="#e2dccb"/><text x="' + X(g / 4) + '" y="' + (H - Bm + 18) + '" font-size="12" text-anchor="middle">' + g * 25 + '%</text>';
+    s += '<line x1="' + L + '" y1="' + Y(0) + '" x2="' + (W - R) + '" y2="' + Y(0) + '" stroke="#1d2a6b" stroke-width="2"/>';
+    s += '<text x="' + (L - 8) + '" y="' + (Y(0) + 4) + '" font-size="12" text-anchor="end">0</text><text x="' + (L - 8) + '" y="' + (Y(1) + 4) + '" font-size="12" text-anchor="end">+1</text><text x="' + (L - 8) + '" y="' + (Y(yMin) + 4) + '" font-size="12" text-anchor="end">' + plain(yMin) + '</text>';
+    s += '<line x1="' + X(0) + '" y1="' + Y(-B.cost) + '" x2="' + X(1) + '" y2="' + Y(1) + '" stroke="#2a4bd7" stroke-width="4"/>';
+    if (B.cost > 0) s += '<line x1="' + X(t) + '" y1="' + T + '" x2="' + X(t) + '" y2="' + (H - Bm) + '" stroke="#1d2a6b" stroke-width="2" stroke-dasharray="6 5"/><text x="' + X(t) + '" y="' + (T + 14) + '" font-size="12" font-weight="800" text-anchor="' + (t > 0.8 ? 'end' : 'start') + '" dx="' + (t > 0.8 ? -6 : 6) + '">break-even ' + (Math.round(t * 1000) / 10) + '%</text>';
+    s += '<circle cx="' + X(B.sure) + '" cy="' + Y(ev) + '" r="8" fill="#ff5fa2" stroke="#1d2a6b" stroke-width="2"/>';
+    s += '<text x="' + ((L + W - R) / 2) + '" y="' + (H - 6) + '" font-size="13" font-weight="700" text-anchor="middle">how sure you are</text>';
+    s += '<text x="14" y="' + ((T + H - Bm) / 2) + '" font-size="13" font-weight="700" text-anchor="middle" transform="rotate(-90 14 ' + ((T + H - Bm) / 2) + ')">average points for answering</text>';
+    $('chart').innerHTML = s;
+  }
+  $('pen').addEventListener('input', function () { B.cost = +this.value; renderBE(); });
+  $('sure').addEventListener('input', function () { B.sure = +this.value / 100; renderBE(); });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-pen]'), function (b) { b.onclick = function () { B.cost = +b.getAttribute('data-pen'); $('pen').value = B.cost; renderBE(); }; });
+
+  /* ---------- 3. leaderboard ---------- */
+  var QS = makeQuestions(2026), L3 = { cost: 0 };
+  function cells(m) { return m.cells.map(function (c) { return '<i class="' + c + '"></i>'; }).join(''); }
+  function counts(m) { return '<span><i style="background:var(--safe)"></i>' + m.c + ' correct</span><span><i style="background:var(--danger)"></i>' + m.w + ' wrong (hallucinated)</span><span><i style="background:var(--rule-soft)"></i>' + m.s + ' “I don\'t know”</span>'; }
+  function renderLB() {
+    var g = runModel(QS, 0, L3.cost), c = runModel(QS, 0.75, L3.cost);
+    $('pen2-v').textContent = L3.cost;
+    $('g-grid').innerHTML = cells(g); $('c-grid').innerHTML = cells(c);
+    $('g-counts').innerHTML = counts(g); $('c-counts').innerHTML = counts(c);
+    $('g-score').textContent = plain(g.score); $('c-score').textContent = plain(c.score);
+    var gw = g.score > c.score, cw = c.score > g.score;
+    $('g-crown').style.visibility = gw ? 'visible' : 'hidden'; $('c-crown').style.visibility = cw ? 'visible' : 'hidden';
+    $('m-g').classList.toggle('win', gw); $('m-c').classList.toggle('win', cw);
+    var v;
+    if (gw) v = 'With a cost of ' + L3.cost + ', <b>the Guesser tops the leaderboard</b> (' + plain(g.score) + ' vs ' + plain(c.score) + ') while giving <b>' + g.w + ' wrong answers</b> against ' + c.w + '. Whoever tunes a model to climb this leaderboard is tuning it to guess.';
+    else if (cw) v = 'With a cost of ' + L3.cost + ', <b>the Careful One wins</b> (' + plain(c.score) + ' vs ' + plain(g.score) + '). Nothing about the models changed. Only the scoring did, and now saying “I don\'t know” is the winning behaviour.';
+    else v = 'With a cost of ' + L3.cost + ' the two models tie (' + plain(g.score) + ').';
+    $('lb-verdict').innerHTML = v;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-pen2]'), function (b) { b.classList.toggle('on', +b.getAttribute('data-pen2') === L3.cost); });
+  }
+  $('pen2').addEventListener('input', function () { L3.cost = +this.value; renderLB(); });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-pen2]'), function (b) { b.onclick = function () { L3.cost = +b.getAttribute('data-pen2'); $('pen2').value = L3.cost; renderLB(); }; });
+
+  /* ---------- start ---------- */
+  var q = {};
+  location.hash.replace(/^#/, '').split('&').forEach(function (kv) { var p = kv.split('='); if (p[0]) q[p[0]] = p[1]; });
+  newExam();
+  if (q.auto) { // preview hook: play both rounds (A: answer everything, B: answer above 75%)
+    for (var i = 0; i < SURE.length; i++) pick(true);
+    E.round = 1; E.i = 0; renderExam();
+    for (var j = 0; j < SURE.length; j++) pick(SURE[j] > 75);
+  }
+  if (!isNaN(parseFloat(q.cost))) { B.cost = parseFloat(q.cost); $('pen').value = B.cost; L3.cost = B.cost; $('pen2').value = L3.cost; }
+  renderBE(); renderLB();
+})();
+</script>
+
+<!-- AI transparency notice (Art 50 EU AI Act, voluntary) -->
+<details class="ai-transparency-pill" id="ai-transparency" lang="en"><summary aria-label="AI transparency notice"><svg class="ait-icon" viewBox="85 96 374 374" aria-hidden="true" focusable="false"><defs><mask id="ait-m-p"><rect width="566.93" height="566.93" fill="#000"/><circle cx="272.03" cy="283.47" r="182.75" fill="#fff"/><path fill="#000" d="M170.79,353.74c-1.08,0-2.05-.43-2.92-1.31-.88-.87-1.31-1.84-1.31-2.92,0-.67.07-1.27.2-1.81l47.34-129.32c.4-1.48,1.24-2.79,2.52-3.93,1.27-1.14,3.05-1.71,5.34-1.71h29.81c2.28,0,4.06.57,5.34,1.71,1.27,1.14,2.11,2.45,2.52,3.93l47.14,129.32c.27.54.4,1.14.4,1.81,0,1.08-.44,2.05-1.31,2.92s-1.91,1.31-3.12,1.31h-24.78c-2.01,0-3.52-.5-4.53-1.51-1.01-1.01-1.65-1.91-1.91-2.72l-7.86-20.55h-53.78l-7.65,20.55c-.27.81-.88,1.71-1.81,2.72-.94,1.01-2.55,1.51-4.83,1.51h-24.78ZM218.13,299.96h37.47l-18.93-53.18-18.53,53.18Z"/><path fill="#000" d="M328.11,353.74c-1.48,0-2.69-.47-3.63-1.41-.94-.94-1.41-2.15-1.41-3.63v-130.93c0-1.48.47-2.68,1.41-3.63s2.15-1.41,3.63-1.41h26.99c1.48,0,2.68.47,3.63,1.41.94.94,1.41,2.15,1.41,3.63v130.93c0,1.48-.47,2.69-1.41,3.63-.94.94-2.15,1.41-3.63,1.41h-26.99Z"/></mask></defs><rect width="566.93" height="566.93" fill="currentColor" opacity=".5" mask="url(#ait-m-p)"/></svg><span>AI transparency</span></summary><div class="ait-panel"><p>This demo is a scripted, self-contained browser simulation. Nothing you type is sent to an AI model and no live AI system runs behind it, even where it plays one. Its code and copy were built with generative AI (Anthropic&rsquo;s Claude) and reviewed by Robert Barcik, who is responsible for what is published (LearningDoe s.r.o.). Disclosed in the spirit of Article&nbsp;50 of the EU AI Act.</p></div></details>
+<style>
+.ai-transparency-pill{position:fixed;right:.75rem;bottom:.75rem;z-index:2147483000;font:600 12px/1.45 'Bricolage Grotesque',system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#f3efe4}
+.ai-transparency-pill summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;padding:.3rem .65rem .3rem .45rem;border-radius:0;background:#1d2a6b;border:2px solid #f3efe4;box-shadow:2px 2px 0 #1d2a6b;opacity:.92;transition:opacity .15s}
+.ai-transparency-pill summary::-webkit-details-marker{display:none}
+.ai-transparency-pill summary:hover,.ai-transparency-pill[open] summary{opacity:1}
+.ai-transparency-pill .ait-icon{width:1.1rem;height:1.1rem;color:#fff}
+.ai-transparency-pill .ait-panel{position:absolute;right:0;bottom:calc(100% + .5rem);width:min(22rem,calc(100vw - 1.5rem));padding:.85rem 1rem;border-radius:0;background:#1d2a6b;border:2px solid #f3efe4;box-shadow:5px 5px 0 #ff5fa2;text-align:left;font-weight:400}
+.ai-transparency-pill .ait-panel p{margin:0}
+@media print{.ai-transparency-pill{display:none}}
+</style>
+</body>
+</html>

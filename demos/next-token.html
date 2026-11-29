@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Next Token — Temperature and Top-p | robert@barcik.training</title>
+<meta name="description" content="A language model only ever predicts the next token. See the probabilities, move temperature and top-p, and sample a sentence one token at a time.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&display=swap" rel="stylesheet">
+<style>
+/* ===== RISO TOKENS (training-ops/web/riso/demo-kit.css) ===== */
+:root {
+  --paper: #f3efe4; --panel: #fbf8f0; --ink: #1d2a6b; --muted: #525b8c; --rule: #c9c3ae; --rule-soft: #e2dccb;
+  --blue: #2a4bd7; --pink: #ff5fa2; --yellow: #ffe14d; --pink-ink: #c81e63;
+  --danger: #d5312a; --danger-bg: #fbe1dc; --safe: #178a5e; --safe-bg: #dcf1e4; --warn: #b85f00; --warn-bg: #ffefc2; --neutral: #8a8fa8;
+  --font: 'Bricolage Grotesque', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .16 0 0 0 0 .42 0 0 0 .22 -.07'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: var(--font); background: var(--paper) var(--grain); color: var(--ink); min-height: 100vh; line-height: 1.5; padding-bottom: 4rem; }
+button, input { font-family: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, a:focus-visible, .bar:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
+
+header { padding: 1.6rem 2rem 1.1rem; text-align: center; position: relative; border-bottom: 2px solid var(--ink); }
+header h1 { font-size: clamp(2.1rem, 6vw, 3.4rem); font-weight: 800; font-stretch: 78%; letter-spacing: -0.02em; line-height: .95; color: var(--blue); text-shadow: .045em .04em 0 var(--pink); }
+header .sub { font-size: 1rem; margin-top: .5rem; }
+header .brand { font-size: .9rem; font-weight: 700; color: var(--muted); margin-top: .15rem; }
+main { max-width: 1180px; margin: 0 auto; padding: 0 1.1rem; }
+
+.picker { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1.2rem 0 .9rem; }
+.picker .lbl { font-weight: 800; margin-right: .2rem; }
+.btn { background: var(--panel); border: 2px solid var(--ink); padding: .5rem .85rem; font-weight: 700; font-size: .92rem; cursor: pointer; min-height: 40px; line-height: 1.1; }
+.btn:hover { background: var(--yellow); }
+.btn.on { background: var(--ink); color: var(--paper); }
+.btn:disabled { opacity: .4; cursor: default; background: var(--panel); }
+.btn.primary { background: var(--pink); box-shadow: 3px 3px 0 var(--ink); font-weight: 800; }
+.btn.primary:hover { background: var(--yellow); }
+
+/* sentence */
+.sentence { background: var(--panel); border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--ink); padding: 1rem 1.1rem 1.2rem; min-height: 7.2rem; }
+.sentence .k { font-weight: 800; font-size: .88rem; margin-bottom: .5rem; }
+.line { font-family: var(--mono); font-size: clamp(1.05rem, 2.3vw, 1.5rem); line-height: 2.5; white-space: pre-wrap; }
+.line .prompt { font-weight: 700; }
+.cols .panel { min-width: 0; max-width: 100%; }
+.chip { display: inline-block; white-space: pre; line-height: 1.5; position: relative; background: #d5dcff; border: 2px solid var(--ink); padding: .12rem .1rem; margin: 0 1px; }
+.chip.low { background: var(--warn-bg); }
+.chip.wrong { background: var(--danger-bg); border-color: var(--danger); }
+.chip.end { background: var(--rule-soft); border-style: dashed; font-family: var(--font); font-size: .7em; font-weight: 700; padding: .25rem .4rem; }
+.chip small { position: absolute; left: 0; right: 0; top: 100%; text-align: center; font: 700 10.5px/1.5 var(--font); color: var(--muted); white-space: nowrap; }
+.cursor { display: inline-block; width: .55em; height: 1.15em; background: var(--pink); vertical-align: -0.2em; margin-left: 3px; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.flag { margin-top: .7rem; font-size: .92rem; font-weight: 700; color: var(--danger); min-height: 1.4em; }
+
+.cols { display: grid; grid-template-columns: 1.35fr 1fr; gap: 1.1rem; margin-top: 1.1rem; align-items: start; }
+.panel { background: var(--panel); border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--blue); padding: .9rem 1rem 1rem; }
+.panel.p { box-shadow: 5px 5px 0 var(--pink); }
+.panel h2 { font-size: 1.15rem; font-weight: 800; font-stretch: 80%; display: inline; background: linear-gradient(transparent 55%, var(--yellow) 55%); }
+.panel p { margin-top: .55rem; font-size: .93rem; }
+.panel + .panel { margin-top: 1.1rem; }
+
+/* distribution */
+.bars { margin-top: .8rem; }
+.bar { display: grid; grid-template-columns: 8.2rem 1fr 3.6rem; gap: .5rem; align-items: center; padding: .16rem .2rem; cursor: pointer; border: 2px solid transparent; width: 100%; background: none; text-align: left; font-size: 1rem; }
+.bar:hover { border-color: var(--ink); background: var(--yellow); }
+.bar .t { font-family: var(--mono); font-size: .95rem; font-weight: 700; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.bar .track { height: 24px; background: var(--paper); border: 1px solid var(--rule); position: relative; }
+.bar .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--blue); transition: width .18s; min-width: 1px; }
+.bar.top .fill { background: var(--ink); }
+.bar .pc { font-variant-numeric: tabular-nums; font-weight: 800; text-align: right; font-size: .92rem; }
+.bar.cut { opacity: .45; cursor: default; }
+.bar.cut:hover { border-color: transparent; background: none; }
+.bar.cut .fill { background: repeating-linear-gradient(135deg, var(--neutral) 0 4px, transparent 4px 7px); }
+.bar .tag { font: 700 .68rem/1 var(--font); color: var(--muted); margin-left: .35rem; }
+.bars-note { font-size: .8rem; color: var(--muted); margin-top: .5rem; }
+.done-msg { margin-top: .9rem; font-weight: 700; padding: .8rem; background: var(--paper); border: 1px solid var(--rule); }
+
+/* knobs */
+.knob { margin-top: .9rem; }
+.knob .row { display: flex; justify-content: space-between; align-items: baseline; font-weight: 800; }
+.knob .row .val { font-size: 1.5rem; font-stretch: 78%; font-variant-numeric: tabular-nums; }
+.knob input[type=range] { width: 100%; accent-color: var(--blue); height: 28px; }
+.knob .ends { display: flex; justify-content: space-between; font-size: .78rem; color: var(--muted); }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.hint { font-size: .8rem; color: var(--muted); margin-top: .6rem; }
+
+/* ten runs */
+.runs { margin-top: .7rem; font-family: var(--mono); font-size: .86rem; }
+.runs div { padding: .28rem .2rem; border-bottom: 1px solid var(--rule-soft); display: flex; gap: .6rem; }
+.runs div .n { color: var(--muted); min-width: 1.6rem; }
+.runs div.dup { color: var(--neutral); }
+.runs-sum { margin-top: .6rem; font-weight: 800; }
+.formula { font-family: var(--mono); background: var(--paper); border: 1px solid var(--rule); padding: .5rem .7rem; margin-top: .6rem; font-size: .9rem; overflow-wrap: anywhere; }
+.note { font-size: .86rem; color: var(--muted); margin-top: 1.3rem; max-width: 900px; }
+
+@media (max-width: 900px) {
+  /* one column, with the knobs and the Sample button right under the bars */
+  .cols { display: flex; flex-direction: column; gap: 1.1rem; }
+  .cols > div { display: contents; }
+  .cols .panel + .panel { margin-top: 0; }
+  #p-bars { order: 0; } #p-knobs { order: 1; } #p-ten { order: 2; } #p-explain { order: 3; }
+}
+@media (max-width: 640px) {
+  header { padding: .6rem 1rem 1rem; }
+  .bar { grid-template-columns: 6.2rem 1fr 3.2rem; }
+  .bar .t { font-size: .82rem; }
+  .line { line-height: 2.7; }
+}
+
+/* ===== ALL DEMOS LINK (demo-kit.css block 2) ===== */
+.all-demos-link{position:absolute;top:1rem;left:1rem;z-index:9999;background:#fbf8f0;color:#1d2a6b;border:2px solid #1d2a6b;text-decoration:none;font:800 .95rem/1 'Bricolage Grotesque',system-ui,-apple-system,'Segoe UI',sans-serif;padding:.55rem .9rem;border-radius:0;box-shadow:3px 3px 0 #1d2a6b;display:inline-flex;align-items:center;gap:.4rem;transition:transform .12s,box-shadow .12s}
+.all-demos-link:hover{background:#ffe14d;transform:translate(-1px,-1px);box-shadow:4px 4px 0 #1d2a6b}
+@media (max-width:640px){.all-demos-link{position:static;display:inline-flex;margin:.6rem 0 .4rem .6rem;font-size:.85rem;padding:.45rem .7rem}}
+</style>
+</head>
+<body>
+<a class="all-demos-link" href="/">&larr; All Demos</a>
+<header>
+  <h1>The Next Token</h1>
+  <p class="sub">The model is always just predicting the next token. Temperature and top-p decide how it picks.</p>
+  <p class="brand">robert@barcik.training</p>
+</header>
+
+<main>
+  <div class="picker" role="group" aria-label="Choose a prompt">
+    <span class="lbl">Prompt:</span>
+    <button class="btn" data-sc="fact">A fact</button>
+    <button class="btn" data-sc="story">A story</button>
+  </div>
+
+  <div class="sentence">
+    <div class="k">The text so far (the prompt is bold, every box is one sampled token with the probability it had)</div>
+    <div class="line" id="line"></div>
+    <div class="flag" id="flag"></div>
+  </div>
+
+  <div class="cols">
+    <div>
+      <div class="panel" id="p-bars">
+        <h2>What could come next?</h2>
+        <p id="dist-intro">The model gives every candidate a score. The scores become probabilities, and one token is drawn.</p>
+        <div class="bars" id="bars"></div>
+        <p class="bars-note" id="bars-note"></p>
+      </div>
+      <div class="panel p" id="p-ten">
+        <h2>Run it 10 times</h2>
+        <p>Same prompt, same settings, ten complete sentences. How many different ones do you get?</p>
+        <div class="actions"><button class="btn" id="b-ten">Generate 10&times;</button></div>
+        <div class="runs" id="runs"></div>
+        <div class="runs-sum" id="runs-sum"></div>
+      </div>
+    </div>
+    <div>
+      <div class="panel p" id="p-knobs">
+        <h2>The two knobs</h2>
+        <div class="knob">
+          <div class="row"><label for="temp">Temperature</label><span class="val" id="temp-v">1.0</span></div>
+          <input type="range" id="temp" min="0" max="2" step="0.1" value="1">
+          <div class="ends"><span>0 · always the top token</span><span>2 · almost anything goes</span></div>
+        </div>
+        <div class="knob">
+          <div class="row"><label for="topp">Top-p</label><span class="val" id="topp-v">1.00</span></div>
+          <input type="range" id="topp" min="0.1" max="1" step="0.05" value="1">
+          <div class="ends"><span>0.1 · only the surest</span><span>1 · keep every candidate</span></div>
+        </div>
+        <div class="actions">
+          <button class="btn primary" id="b-next">Sample next token</button>
+          <button class="btn" id="b-finish">Finish the sentence</button>
+          <button class="btn" id="b-reset">Start over</button>
+        </div>
+        <p class="hint">Space or &rarr; samples the next token. You can also click a bar to choose a token yourself.</p>
+      </div>
+      <div class="panel" id="p-explain">
+        <h2>What the knobs do</h2>
+        <p><strong>Temperature</strong> divides every score before the scores are turned into probabilities. Below 1 the favourite gets even stronger; above 1 the differences flatten and unlikely tokens get a real chance.</p>
+        <div class="formula">p(token) = exp(score / T) / &Sigma; exp(score / T)</div>
+        <p><strong>Top-p</strong> sorts the candidates by probability, keeps the smallest group whose probabilities add up to at least p, and throws the rest away before drawing.</p>
+        <p>Neither knob makes the model know more. They only change how boldly it picks from what it already predicted.</p>
+      </div>
+    </div>
+  </div>
+
+  <p class="note">What is real here and what is not: the scores behind each bar are hand-written for a few candidates per step, so the sentences are a small scripted world. A real model scores every token in its vocabulary (on the order of 100,000) at every step. The calculation applied to the scores, the softmax with temperature and the top-p cut, is the standard one.</p>
+</main>
+
+<script>
+/*CORE-START*/
+// Pure maths, no DOM.
+function softmaxT(logits, T) { // probabilities for the given scores at temperature T (T = 0 means greedy)
+  var i, best = 0, out = [];
+  for (i = 1; i < logits.length; i++) if (logits[i] > logits[best]) best = i;
+  if (T <= 0.0001) { for (i = 0; i < logits.length; i++) out.push(i === best ? 1 : 0); return out; }
+  var mx = logits[best], sum = 0;
+  for (i = 0; i < logits.length; i++) { out.push(Math.exp((logits[i] - mx) / T)); sum += out[i]; }
+  for (i = 0; i < out.length; i++) out[i] /= sum;
+  return out;
+}
+function topP(probs, p) { // {kept: bool[], probs: renormalised} keeping the smallest set that reaches p
+  var idx = probs.map(function (_, i) { return i; }).sort(function (a, b) { return probs[b] - probs[a] || a - b; });
+  var kept = probs.map(function () { return false; }), cum = 0, sum = 0, i;
+  for (i = 0; i < idx.length; i++) {
+    if (probs[idx[i]] <= 0) break;
+    kept[idx[i]] = true; cum += probs[idx[i]];
+    if (cum >= p - 1e-9) break;
+  }
+  for (i = 0; i < probs.length; i++) if (kept[i]) sum += probs[i];
+  return { kept: kept, probs: probs.map(function (v, k) { return kept[k] ? v / sum : 0; }) };
+}
+function draw(probs, r) { // r in [0,1)
+  var acc = 0, last = 0;
+  for (var i = 0; i < probs.length; i++) { if (probs[i] > 0) { acc += probs[i]; last = i; if (r < acc) return i; } }
+  return last;
+}
+var END = 'END';
+// Each node: list of [token, score, next node]. Scores are hand-written.
+var WORLDS = {
+  fact: {
+    prompt: 'The capital of France is',
+    wrong: { ' Lyon': 1, ' Marseille': 1 },
+    nodes: {
+      start: [[' Paris', 6.2, 'city'], [' a', 3.4, 'a'], [' the', 3.1, 'the'], [' located', 2.7, 'located'], [' Lyon', 1.9, 'wrong'], [' not', 1.5, 'not'], [' Marseille', 1.2, 'wrong'], [' beautiful', 0.8, 'beaut']],
+      city: [['.', 4.6, END], [',', 3.7, 'comma'], [' and', 2.2, 'and'], [' which', 1.8, 'which'], ['!', 0.9, END]],
+      wrong: [['.', 4.4, END], [',', 3.0, 'comma'], [' and', 1.8, 'and'], ['!', 1.0, END]],
+      comma: [[' a', 3.6, 'a'], [' which', 3.2, 'which'], [' the', 2.9, 'the'], [' famous', 2.2, 'famous'], [' of', 1.0, 'course']],
+      course: [[' course', 5.0, 'dot'], [' all', 1.0, 'dot']],
+      a: [[' city', 4.8, 'cityof'], [' beautiful', 3.0, 'beaut'], [' place', 2.4, 'cityof'], [' very', 1.6, 'very'], [' big', 1.4, 'beaut']],
+      the: [[' city', 4.2, 'cityof'], [' heart', 3.4, 'heartof'], [' largest', 3.0, 'largest'], [' home', 2.2, 'homeof'], [' most', 1.8, 'most']],
+      located: [[' in', 4.6, 'ineurope'], [' on', 3.4, 'onseine'], [' near', 1.4, 'onseine']],
+      not: [[' Lyon', 3.4, 'butparis'], [' Marseille', 3.0, 'butparis'], [' London', 2.6, 'butparis'], [' easy', 1.4, 'dot']],
+      butparis: [[',', 3.5, 'but'], ['.', 3.0, END], [' but', 2.8, 'parisend']],
+      but: [[' but', 5.0, 'parisend'], [' rather', 1.5, 'parisend']],
+      parisend: [[' Paris', 5.5, 'dot'], [' Lyon', 0.8, 'dot']],
+      beaut: [[' city', 4.6, 'cityof'], [' place', 3.0, 'cityof'], [' town', 2.0, 'cityof'], [' dream', 0.8, 'dot']],
+      very: [[' old', 3.2, 'beaut'], [' large', 3.0, 'beaut'], [' beautiful', 2.8, 'beaut'], [' expensive', 1.8, 'beaut']],
+      cityof: [[' of', 3.8, 'oflight'], [' in', 3.5, 'ineurope'], [' on', 2.6, 'onseine'], ['.', 2.4, END], [' with', 1.6, 'with']],
+      oflight: [[' light', 4.0, 'dot'], [' art', 3.0, 'dot'], [' love', 2.9, 'dot'], [' fashion', 2.2, 'dot'], [' cheese', 1.0, 'dot'], [' robots', 0.1, 'dot']],
+      ineurope: [[' Europe', 4.2, 'dot'], [' France', 3.8, 'dot'], [' northern', 2.6, 'nfr'], [' the', 2.2, 'thenorth']],
+      nfr: [[' France', 5.0, 'dot'], [' Europe', 2.5, 'dot']],
+      thenorth: [[' north', 4.0, 'dot'], [' heart', 3.2, 'heartof'], [' middle', 2.0, 'heartof']],
+      heartof: [[' of', 5.0, 'ofeurope']],
+      ofeurope: [[' Europe', 4.0, 'dot'], [' France', 3.8, 'dot'], [' everything', 1.2, 'dot']],
+      onseine: [[' the', 5.0, 'seine']],
+      seine: [[' Seine', 5.0, 'dot'], [' river', 3.0, 'dot'], [' coast', 1.0, 'dot'], [' Moon', -0.5, 'dot']],
+      'with': [[' many', 3.4, 'many'], [' a', 2.6, 'along'], [' over', 2.2, 'over']],
+      many: [[' museums', 3.6, 'dot'], [' cafés', 3.2, 'dot'], [' tourists', 3.0, 'dot'], [' bridges', 2.4, 'dot'], [' pigeons', 1.2, 'dot']],
+      along: [[' long', 3.5, 'history'], [' rich', 3.3, 'history'], [' famous', 2.8, 'tower']],
+      history: [[' history', 5.0, 'dot'], [' tradition', 2.5, 'dot']],
+      tower: [[' tower', 4.5, 'dot'], [' river', 2.5, 'dot'], [' museum', 2.4, 'dot']],
+      over: [[' two', 3.5, 'million'], [' ten', 2.0, 'million'], [' a', 1.5, 'million']],
+      million: [[' million', 5.0, 'people']],
+      people: [[' people', 4.5, 'dot'], [' inhabitants', 3.5, 'dot'], [' croissants', 0.8, 'dot']],
+      which: [[' is', 4.5, 'whichis'], [' lies', 2.6, 'lieson'], [' has', 2.4, 'with']],
+      whichis: [[' located', 3.4, 'located'], [' a', 3.2, 'a'], [' the', 3.0, 'the'], [' famous', 2.6, 'famousfor'], [' known', 2.4, 'famousfor']],
+      lieson: [[' on', 4.5, 'onseine'], [' in', 3.5, 'ineurope']],
+      famousfor: [[' for', 5.0, 'forits']],
+      forits: [[' its', 4.0, 'its'], [' the', 2.6, 'itsthe']],
+      its: [[' museums', 3.4, 'dot'], [' food', 3.2, 'dot'], [' fashion', 3.0, 'dot'], [' tower', 2.2, 'dot'], [' traffic', 1.0, 'dot']],
+      itsthe: [[' Eiffel', 4.0, 'eiffel'], [' Louvre', 3.5, 'dot'], [' Seine', 2.5, 'dot']],
+      eiffel: [[' Tower', 6.0, 'dot']],
+      famous: [[' for', 4.5, 'forits'], [' city', 3.0, 'cityof']],
+      and: [[' it', 3.6, 'itis'], [' Paris', 2.6, 'itis'], [' the', 2.2, 'the']],
+      itis: [[' is', 5.0, 'whichis'], [' has', 3.0, 'with']],
+      largest: [[' city', 5.0, 'cityof']],
+      homeof: [[' of', 5.0, 'homeof2']],
+      homeof2: [[' the', 4.0, 'itsthe'], [' many', 2.5, 'many']],
+      most: [[' beautiful', 3.5, 'beaut'], [' visited', 3.2, 'beaut'], [' famous', 3.0, 'beaut']],
+      dot: [['.', 5.5, END], ['!', 2.0, END]]
+    }
+  },
+  story: {
+    prompt: 'Once upon a time, there was a',
+    wrong: {},
+    nodes: {
+      start: [[' little', 4.0, 'little'], [' young', 3.6, 'young'], [' king', 3.2, 'who'], [' princess', 3.1, 'who'], [' dragon', 2.6, 'who'], [' robot', 1.8, 'who'], [' tokenizer', 0.4, 'who'], [' spreadsheet', -0.2, 'who']],
+      little: [[' girl', 4.2, 'who'], [' boy', 3.9, 'who'], [' village', 3.2, 'where'], [' dragon', 2.4, 'who'], [' robot', 1.6, 'who']],
+      young: [[' prince', 3.8, 'who'], [' girl', 3.6, 'who'], [' woman', 3.0, 'who'], [' wizard', 2.6, 'who'], [' intern', 0.8, 'who']],
+      who: [[' who', 4.6, 'wholived'], [' named', 3.2, 'named'], ['.', 2.4, END], [' with', 2.2, 'withthing']],
+      named: [[' Anna', 3.2, 'who2'], [' Tom', 3.0, 'who2'], [' Zog', 1.6, 'who2'], [' Claude', 1.0, 'who2']],
+      who2: [[' who', 4.5, 'wholived'], ['.', 3.5, END]],
+      wholived: [[' lived', 4.4, 'livedin'], [' loved', 3.4, 'loved'], [' wanted', 3.0, 'wanted'], [' could', 2.2, 'could'], [' hated', 1.2, 'loved']],
+      livedin: [[' in', 4.6, 'ina'], [' alone', 2.6, 'dot'], [' under', 1.6, 'ina']],
+      ina: [[' a', 4.5, 'place'], [' the', 3.2, 'place2']],
+      place: [[' castle', 3.6, 'dot'], [' forest', 3.4, 'dot'], [' small', 3.0, 'small'], [' cave', 2.4, 'dot'], [' datacenter', 0.4, 'dot']],
+      place2: [[' mountains', 3.6, 'dot'], [' forest', 3.4, 'dot'], [' clouds', 2.2, 'dot'], [' basement', 1.0, 'dot']],
+      small: [[' village', 4.4, 'dot'], [' house', 3.6, 'dot'], [' cottage', 3.0, 'dot'], [' shoe', 1.0, 'dot']],
+      loved: [[' to', 4.0, 'toverb'], [' books', 2.8, 'dot'], [' the', 2.6, 'thesea'], [' Mondays', 0.2, 'dot']],
+      toverb: [[' sing', 3.4, 'dot'], [' read', 3.2, 'dot'], [' dance', 3.0, 'dot'], [' fly', 2.6, 'dot'], [' debug', 0.6, 'dot']],
+      thesea: [[' sea', 3.6, 'dot'], [' stars', 3.4, 'dot'], [' rain', 2.6, 'dot'], [' moon', 2.6, 'dot']],
+      wanted: [[' to', 5.0, 'towant']],
+      towant: [[' see', 3.4, 'theworld'], [' fly', 3.0, 'dot'], [' become', 2.8, 'become'], [' find', 2.6, 'theworld']],
+      theworld: [[' the', 4.5, 'world']],
+      world: [[' world', 4.0, 'dot'], [' sea', 3.0, 'dot'], [' stars', 2.8, 'dot'], [' truth', 1.8, 'dot']],
+      become: [[' a', 4.5, 'job']],
+      job: [[' knight', 3.4, 'dot'], [' queen', 3.2, 'dot'], [' baker', 2.6, 'dot'], [' poet', 2.4, 'dot'], [' consultant', 0.4, 'dot']],
+      could: [[' talk', 3.2, 'toanimals'], [' fly', 3.2, 'dot'], [' not', 2.8, 'notsleep'], [' sing', 2.4, 'dot']],
+      toanimals: [[' to', 4.5, 'animals']],
+      animals: [[' animals', 4.0, 'dot'], [' trees', 3.0, 'dot'], [' birds', 3.0, 'dot'], [' clouds', 1.6, 'dot']],
+      notsleep: [[' sleep', 3.6, 'dot'], [' lie', 3.0, 'dot'], [' stop', 2.4, 'dot']],
+      where: [[' where', 4.0, 'wherenothing'], ['.', 3.0, END], [' by', 2.6, 'bythe']],
+      wherenothing: [[' nothing', 3.4, 'happened'], [' everyone', 3.2, 'everyone'], [' it', 2.4, 'always']],
+      happened: [[' ever', 4.2, 'happened2'], [' happened', 3.6, 'dot']],
+      happened2: [[' happened', 5.0, 'dot'], [' changed', 3.0, 'dot']],
+      everyone: [[' knew', 3.6, 'everyone2'], [' loved', 3.0, 'lovedto'], [' slept', 2.2, 'dot']],
+      everyone2: [[' everyone', 4.5, 'dot'], [' everything', 2.6, 'dot']],
+      lovedto: [[' to', 5.0, 'toverb']],
+      always: [[' always', 4.0, 'rained'], [' never', 3.4, 'rained']],
+      rained: [[' rained', 4.0, 'dot'], [' snowed', 3.2, 'dot']],
+      bythe: [[' the', 5.0, 'thesea']],
+      withthing: [[' a', 4.5, 'thing'], [' no', 2.4, 'nothing']],
+      thing: [[' magic', 3.4, 'magic'], [' secret', 3.2, 'dot'], [' golden', 2.8, 'magic'], [' big', 2.4, 'magic']],
+      magic: [[' sword', 3.2, 'dot'], [' ring', 3.2, 'dot'], [' cat', 2.6, 'dot'], [' heart', 2.6, 'dot'], [' laptop', 0.4, 'dot']],
+      nothing: [[' name', 3.6, 'dot'], [' friends', 3.2, 'dot'], [' fear', 2.8, 'dot']],
+      dot: [['.', 5.5, END], ['!', 2.2, END]]
+    }
+  }
+};
+var MAX_TOKENS = 16;
+function distAt(world, node, T, p) {
+  var c = world.nodes[node], logits = c.map(function (x) { return x[1]; });
+  var raw = softmaxT(logits, T), cut = topP(raw, p);
+  return { cands: c, raw: raw, kept: cut.kept, probs: cut.probs };
+}
+function runOnce(world, T, p, rnd) { // one complete sentence
+  var node = 'start', text = world.prompt, toks = [];
+  while (node !== END && toks.length < MAX_TOKENS) {
+    var d = distAt(world, node, T, p), i = draw(d.probs, rnd());
+    toks.push({ t: d.cands[i][0], p: d.probs[i] }); text += d.cands[i][0]; node = d.cands[i][2];
+  }
+  if (node !== END) text += '.';
+  return { text: text, toks: toks };
+}
+/*CORE-END*/
+
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var S = { sc: 'fact', T: 1, p: 1, node: 'start', toks: [] };
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function world() { return WORLDS[S.sc]; }
+  function pct(v) { if (v >= 0.9995) return '100%'; if (v > 0 && v < 0.001) return '<0.1%'; return (v * 100).toFixed(v < 0.1 ? 1 : 0) + '%'; }
+  function finished() { return S.node === END || S.toks.length >= MAX_TOKENS; }
+
+  function renderLine() {
+    var w = world(), h = '<span class="prompt">' + esc(w.prompt) + '</span>', wrong = false;
+    S.toks.forEach(function (t) {
+      var bad = !!w.wrong[t.t] && t.first; if (bad) wrong = true;
+      h += '<span class="chip' + (bad ? ' wrong' : (t.p < 0.1 ? ' low' : '')) + '" title="probability when it was drawn: ' + pct(t.p) + (t.manual ? ' (you chose it)' : '') + '">' + esc(t.t) + '<small>' + (t.manual ? 'you' : pct(t.p)) + '</small></span>';
+    });
+    h += finished() ? '<span class="chip end">end</span>' : '<span class="cursor"></span>';
+    $('line').innerHTML = h;
+    $('flag').textContent = wrong ? 'Fluent, confident and wrong. The model did not look anything up: a low-probability token was drawn, and everything after it simply continues the sentence.' : '';
+  }
+
+  function renderBars() {
+    var bars = $('bars');
+    if (finished()) {
+      bars.innerHTML = '<div class="done-msg">The sentence is finished: the model produced an end. Press “Start over” for a new one.</div>';
+      $('bars-note').textContent = ''; return;
+    }
+    var d = distAt(world(), S.node, S.T, S.p), order = d.cands.map(function (_, i) { return i; });
+    order.sort(function (a, b) { return d.raw[b] - d.raw[a] || a - b; });
+    var h = '', cutN = 0;
+    order.forEach(function (i, rank) {
+      var cut = !d.kept[i]; if (cut) cutN++;
+      var v = cut ? d.raw[i] : d.probs[i];
+      h += '<button class="bar' + (rank === 0 ? ' top' : '') + (cut ? ' cut' : '') + '" data-i="' + i + '"' + (cut ? ' disabled' : '') + ' title="score ' + d.cands[i][1].toFixed(1) + '">' +
+           '<span class="t">' + esc(d.cands[i][0].replace(/^ /, '␣')) + (rank === 0 ? '<span class="tag">most likely</span>' : '') + '</span>' +
+           '<span class="track"><span class="fill" style="width:' + (v * 100).toFixed(2) + '%"></span></span>' +
+           '<span class="pc">' + (cut ? 'cut' : pct(v)) + '</span></button>';
+    });
+    bars.innerHTML = h;
+    Array.prototype.forEach.call(bars.querySelectorAll('.bar:not(.cut)'), function (b) { b.onclick = function () { take(+b.getAttribute('data-i'), true); }; });
+    $('bars-note').textContent = (S.T <= 0.0001 ? 'Temperature 0: the top token is taken every time, nothing is random. ' : '') +
+      (cutN ? 'Top-p ' + S.p.toFixed(2) + ' removed ' + cutN + ' candidate' + (cutN === 1 ? '' : 's') + '; the rest were scaled back up to 100%.' : '') +
+      ' ␣ marks a leading space.';
+  }
+
+  function render() {
+    renderLine(); renderBars();
+    $('temp-v').textContent = S.T.toFixed(1); $('topp-v').textContent = S.p.toFixed(2);
+    $('b-next').disabled = $('b-finish').disabled = finished();
+    Array.prototype.forEach.call(document.querySelectorAll('[data-sc]'), function (b) { b.classList.toggle('on', b.getAttribute('data-sc') === S.sc); });
+    var h = '#prompt=' + S.sc + '&t=' + S.T.toFixed(1) + '&p=' + S.p.toFixed(2);
+    if (location.hash !== h) { try { history.replaceState(null, '', h); } catch (e) { /* file:// in some browsers */ } }
+  }
+
+  function take(i, manual) {
+    if (finished()) return;
+    var d = distAt(world(), S.node, S.T, S.p), c = d.cands[i];
+    S.toks.push({ t: c[0], p: d.probs[i], manual: !!manual, first: S.node === 'start' }); S.node = c[2];
+    render();
+  }
+  function sample() { if (finished()) return; var d = distAt(world(), S.node, S.T, S.p); take(draw(d.probs, Math.random()), false); }
+  function reset() { S.node = 'start'; S.toks = []; render(); }
+  function tenRuns() {
+    var seen = {}, h = '', distinct = 0;
+    for (var k = 0; k < 10; k++) {
+      var r = runOnce(world(), S.T, S.p, Math.random), dup = !!seen[r.text];
+      if (!dup) { seen[r.text] = 1; distinct++; }
+      h += '<div class="' + (dup ? 'dup' : '') + '"><span class="n">' + (k + 1) + '</span><span>' + esc(r.text) + '</span></div>';
+    }
+    $('runs').innerHTML = h;
+    $('runs-sum').textContent = distinct + ' different sentence' + (distinct === 1 ? '' : 's') + ' out of 10 at temperature ' + S.T.toFixed(1) + ', top-p ' + S.p.toFixed(2) + '.';
+  }
+
+  $('b-next').onclick = sample;
+  $('b-finish').onclick = function () { var guard = 0; while (!finished() && guard++ < 40) sample(); };
+  $('b-reset').onclick = reset;
+  $('b-ten').onclick = tenRuns;
+  $('temp').addEventListener('input', function () { S.T = +this.value; render(); });
+  $('topp').addEventListener('input', function () { S.p = +this.value; render(); });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-sc]'), function (b) {
+    b.onclick = function () { S.sc = b.getAttribute('data-sc'); $('runs').innerHTML = ''; $('runs-sum').textContent = ''; reset(); };
+  });
+  document.addEventListener('keydown', function (e) {
+    var t = e.target.tagName;
+    if (t === 'INPUT' || t === 'BUTTON' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === ' ' || e.key === 'ArrowRight') { sample(); e.preventDefault(); }
+  });
+
+  var q = {};
+  location.hash.replace(/^#/, '').split('&').forEach(function (kv) { var p = kv.split('='); if (p[0]) q[p[0]] = p[1]; });
+  if (WORLDS[q.prompt]) S.sc = q.prompt;
+  if (!isNaN(parseFloat(q.t))) S.T = Math.max(0, Math.min(2, parseFloat(q.t)));
+  if (!isNaN(parseFloat(q.p))) S.p = Math.max(0.1, Math.min(1, parseFloat(q.p)));
+  $('temp').value = S.T; $('topp').value = S.p;
+  if (q.run) { var n = parseInt(q.run, 10) || 0; for (var i = 0; i < n; i++) { if (!finished()) { var d = distAt(world(), S.node, S.T, S.p), top = 0; d.probs.forEach(function (v, k) { if (v > d.probs[top]) top = k; }); S.toks.push({ t: d.cands[top][0], p: d.probs[top], first: S.node === 'start' }); S.node = d.cands[top][2]; } } }
+  if (q.ten) tenRuns();
+  render();
+})();
+</script>
+
+<!-- AI transparency notice (Art 50 EU AI Act, voluntary) -->
+<details class="ai-transparency-pill" id="ai-transparency" lang="en"><summary aria-label="AI transparency notice"><svg class="ait-icon" viewBox="85 96 374 374" aria-hidden="true" focusable="false"><defs><mask id="ait-m-p"><rect width="566.93" height="566.93" fill="#000"/><circle cx="272.03" cy="283.47" r="182.75" fill="#fff"/><path fill="#000" d="M170.79,353.74c-1.08,0-2.05-.43-2.92-1.31-.88-.87-1.31-1.84-1.31-2.92,0-.67.07-1.27.2-1.81l47.34-129.32c.4-1.48,1.24-2.79,2.52-3.93,1.27-1.14,3.05-1.71,5.34-1.71h29.81c2.28,0,4.06.57,5.34,1.71,1.27,1.14,2.11,2.45,2.52,3.93l47.14,129.32c.27.54.4,1.14.4,1.81,0,1.08-.44,2.05-1.31,2.92s-1.91,1.31-3.12,1.31h-24.78c-2.01,0-3.52-.5-4.53-1.51-1.01-1.01-1.65-1.91-1.91-2.72l-7.86-20.55h-53.78l-7.65,20.55c-.27.81-.88,1.71-1.81,2.72-.94,1.01-2.55,1.51-4.83,1.51h-24.78ZM218.13,299.96h37.47l-18.93-53.18-18.53,53.18Z"/><path fill="#000" d="M328.11,353.74c-1.48,0-2.69-.47-3.63-1.41-.94-.94-1.41-2.15-1.41-3.63v-130.93c0-1.48.47-2.68,1.41-3.63s2.15-1.41,3.63-1.41h26.99c1.48,0,2.68.47,3.63,1.41.94.94,1.41,2.15,1.41,3.63v130.93c0,1.48-.47,2.69-1.41,3.63-.94.94-2.15,1.41-3.63,1.41h-26.99Z"/></mask></defs><rect width="566.93" height="566.93" fill="currentColor" opacity=".5" mask="url(#ait-m-p)"/></svg><span>AI transparency</span></summary><div class="ait-panel"><p>This demo is a scripted, self-contained browser simulation. Nothing you type is sent to an AI model and no live AI system runs behind it, even where it plays one. Its code and copy were built with generative AI (Anthropic&rsquo;s Claude) and reviewed by Robert Barcik, who is responsible for what is published (LearningDoe s.r.o.). Disclosed in the spirit of Article&nbsp;50 of the EU AI Act.</p></div></details>
+<style>
+.ai-transparency-pill{position:fixed;right:.75rem;bottom:.75rem;z-index:2147483000;font:600 12px/1.45 'Bricolage Grotesque',system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#f3efe4}
+.ai-transparency-pill summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;padding:.3rem .65rem .3rem .45rem;border-radius:0;background:#1d2a6b;border:2px solid #f3efe4;box-shadow:2px 2px 0 #1d2a6b;opacity:.92;transition:opacity .15s}
+.ai-transparency-pill summary::-webkit-details-marker{display:none}
+.ai-transparency-pill summary:hover,.ai-transparency-pill[open] summary{opacity:1}
+.ai-transparency-pill .ait-icon{width:1.1rem;height:1.1rem;color:#fff}
+.ai-transparency-pill .ait-panel{position:absolute;right:0;bottom:calc(100% + .5rem);width:min(22rem,calc(100vw - 1.5rem));padding:.85rem 1rem;border-radius:0;background:#1d2a6b;border:2px solid #f3efe4;box-shadow:5px 5px 0 #ff5fa2;text-align:left;font-weight:400}
+.ai-transparency-pill .ait-panel p{margin:0}
+@media print{.ai-transparency-pill{display:none}}
+</style>
+</body>
+</html>

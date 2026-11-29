@@ -66,6 +66,21 @@
     <priority>0.5</priority>
   </url>
   <url>
+    <loc>https://demos.barcik.training/demos/bits-to-tokens.html</loc>
+    <lastmod>2026-11-29</lastmod>
+    <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>https://demos.barcik.training/demos/next-token.html</loc>
+    <lastmod>2026-11-29</lastmod>
+    <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>https://demos.barcik.training/demos/exam-problem.html</loc>
+    <lastmod>2026-11-29</lastmod>
+    <priority>0.5</priority>
+  </url>
+  <url>
     <loc>https://demos.barcik.training/demos/illusion-of-chat.html</loc>
     <lastmod>2026-06-12</lastmod>
     <priority>0.5</priority>
