@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Reward Box — How a Model Learns From a Checker | robert@barcik.training</title>
+<meta name="description" content="A model tries, a checker returns a score, the model is nudged. Three automatic checkers (a hidden answer, unit tests, a proof checker) show how reinforcement learning from verifiable rewards works.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&display=swap" rel="stylesheet">
+<style>
+/* ===== RISO TOKENS (training-ops/web/riso/demo-kit.css) ===== */
+:root {
+  --paper: #f3efe4; --panel: #fbf8f0; --ink: #1d2a6b; --muted: #525b8c; --rule: #c9c3ae; --rule-soft: #e2dccb;
+  --blue: #2a4bd7; --pink: #ff5fa2; --yellow: #ffe14d; --pink-ink: #c81e63;
+  --danger: #d5312a; --danger-bg: #fbe1dc; --safe: #178a5e; --safe-bg: #dcf1e4; --warn: #b85f00; --warn-bg: #ffefc2; --neutral: #8a8fa8;
+  --font: 'Bricolage Grotesque', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .16 0 0 0 0 .42 0 0 0 .22 -.07'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { font-family: var(--font); background: var(--paper) var(--grain); color: var(--ink); min-height: 100vh; line-height: 1.5; padding-bottom: 4rem; }
+button, input { font-family: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
+
+header { padding: 1.6rem 2rem 1.1rem; text-align: center; position: relative; border-bottom: 2px solid var(--ink); }
+header h1 { font-size: clamp(2.1rem, 6vw, 3.4rem); font-weight: 800; font-stretch: 78%; letter-spacing: -0.02em; line-height: .95; color: var(--blue); text-shadow: .045em .04em 0 var(--pink); }
+header .sub { font-size: 1rem; margin-top: .5rem; }
+header .brand { font-size: .9rem; font-weight: 700; color: var(--muted); margin-top: .15rem; }
+main { max-width: 1160px; margin: 0 auto; padding: 0 1.1rem; }
+
+section { margin-top: 1.7rem; }
+.sec-h { display: flex; align-items: baseline; gap: .7rem; margin-bottom: .7rem; }
+.sec-h .no { font-weight: 800; font-stretch: 78%; font-size: 1.9rem; color: var(--blue); text-shadow: .05em .05em 0 var(--pink); line-height: 1; }
+.sec-h h2 { font-size: 1.45rem; font-weight: 800; font-stretch: 80%; background: linear-gradient(transparent 55%, var(--yellow) 55%); display: inline; }
+.lead { font-size: 1.02rem; max-width: 880px; margin-bottom: .9rem; }
+.panel { background: var(--panel); border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--blue); padding: 1rem 1.1rem 1.1rem; min-width: 0; }
+.panel.p { box-shadow: 5px 5px 0 var(--pink); }
+.panel.k { box-shadow: 5px 5px 0 var(--ink); }
+.panel h3 { font-size: 1.15rem; font-weight: 800; font-stretch: 82%; line-height: 1.2; }
+.hint { font-size: .88rem; color: var(--muted); }
+.btn { background: var(--panel); border: 2px solid var(--ink); padding: .55rem .95rem; font-weight: 700; font-size: .95rem; cursor: pointer; min-height: 42px; line-height: 1.15; }
+.btn:hover { background: var(--yellow); }
+.btn.on { background: var(--ink); color: var(--paper); }
+.btn.primary { background: var(--pink); box-shadow: 3px 3px 0 var(--ink); font-weight: 800; }
+.btn.primary:hover { background: var(--yellow); }
+.btn:disabled { opacity: .5; cursor: default; background: var(--panel); }
+
+/* checker picker */
+.pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: .9rem; }
+.pick button { text-align: left; background: var(--panel); border: 2px solid var(--ink); padding: .8rem .9rem; cursor: pointer; box-shadow: 4px 4px 0 var(--rule); }
+.pick button:hover { background: var(--yellow); }
+.pick button.on { background: var(--ink); color: var(--paper); box-shadow: 4px 4px 0 var(--pink); }
+.pick b { display: block; font-size: 1.12rem; font-weight: 800; font-stretch: 82%; }
+.pick span { display: block; font-size: .9rem; margin-top: .2rem; }
+
+/* task + controls */
+.task { display: grid; grid-template-columns: 1.5fr 1fr; gap: 1rem; align-items: start; }
+.task .q { font-size: 1.08rem; margin-top: .4rem; }
+.task .q code, .mono { font-family: var(--mono); font-size: .92em; }
+.suite { margin-top: .8rem; display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+.suite .btn { font-size: .86rem; min-height: 38px; padding: .4rem .7rem; }
+.ctl { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: .6rem; }
+.round { font-weight: 800; font-size: 1.05rem; }
+.round b { font-size: 1.8rem; font-stretch: 78%; font-variant-numeric: tabular-nums; }
+.status { margin-top: .7rem; padding: .6rem .8rem; border-left: 10px solid var(--blue); background: var(--paper); font-size: .98rem; min-height: 3.2em; }
+
+/* the loop */
+.loop { display: grid; grid-template-columns: 1fr 1.15fr 1fr; gap: 1rem; margin-top: 1rem; align-items: start; }
+.step { display: inline-block; background: var(--ink); color: var(--paper); font-weight: 800; font-size: .82rem; padding: .08rem .5rem; margin-bottom: .35rem; }
+.bars { margin-top: .7rem; display: grid; gap: .55rem; }
+.bar .lab { display: flex; justify-content: space-between; gap: .5rem; font-size: .9rem; font-weight: 700; line-height: 1.25; }
+.bar .lab .pc { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar .lab .d { font-weight: 800; font-size: .8rem; margin-left: .3rem; }
+.bar .lab .d.up { color: var(--safe); } .bar .lab .d.dn { color: var(--danger); }
+.bar .track { height: 16px; background: var(--paper); border: 2px solid var(--ink); margin-top: .2rem; }
+.bar .track i { display: block; height: 100%; background: var(--blue); width: 0; transition: width .5s ease; }
+
+.chips { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: .7rem; }
+.chip { border: 2px solid var(--ink); background: var(--paper); min-height: 58px; padding: .25rem .15rem; cursor: pointer; text-align: center; display: flex; flex-direction: column; justify-content: center; gap: .1rem; min-width: 0; }
+.chip .out { font-family: var(--mono); font-size: .78rem; font-weight: 700; overflow-wrap: anywhere; line-height: 1.15; }
+.chip .sc { font-weight: 800; font-size: .95rem; font-variant-numeric: tabular-nums; min-height: 1.2em; }
+.chip.empty { border-style: dashed; border-color: var(--rule); cursor: default; }
+.chip.s1 { background: var(--safe-bg); border-color: var(--safe); } .chip.s1 .sc { color: var(--safe); }
+.chip.sp { background: var(--warn-bg); border-color: var(--warn); } .chip.sp .sc { color: var(--warn); }
+.chip.s0 { background: var(--danger-bg); border-color: var(--danger); } .chip.s0 .sc { color: var(--danger); }
+.chip.kept { box-shadow: 3px 3px 0 var(--ink); }
+.chip.sel { outline: 3px solid var(--pink); outline-offset: 1px; }
+.back { margin-top: .9rem; }
+.back .k { font-weight: 800; font-size: .9rem; }
+.back .line { font-family: var(--mono); font-size: .92rem; background: var(--ink); color: var(--paper); padding: .5rem .6rem; margin-top: .25rem; overflow-wrap: anywhere; min-height: 2.3em; }
+
+.window { border: 2px dashed var(--ink); background: var(--paper); padding: .6rem .7rem; margin-top: .6rem; font-size: .93rem; }
+.window .k { font-weight: 800; font-size: .86rem; display: block; margin-bottom: .2rem; }
+.window ul { list-style: none; }
+.window li { font-family: var(--mono); font-size: .86rem; }
+.window .big { font-family: var(--mono); font-weight: 800; font-size: 1.5rem; }
+.detail { margin-top: .8rem; font-size: .93rem; }
+.detail .k { font-weight: 800; font-size: .86rem; }
+.detail pre { font-family: var(--mono); font-size: .84rem; background: var(--paper); border: 1px solid var(--rule); padding: .45rem .6rem; margin-top: .3rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.detail table { width: 100%; border-collapse: collapse; margin-top: .4rem; font-size: .86rem; }
+.detail td { padding: .22rem .25rem; border-bottom: 1px solid var(--rule-soft); vertical-align: top; }
+.detail td.m { font-family: var(--mono); }
+.ok { color: var(--safe); font-weight: 800; } .bad { color: var(--danger); font-weight: 800; }
+.verdict { margin-top: .5rem; padding: .45rem .6rem; font-weight: 700; border: 2px solid; }
+.verdict.s1 { color: var(--safe); background: var(--safe-bg); } .verdict.sp { color: var(--warn); background: var(--warn-bg); } .verdict.s0 { color: var(--danger); background: var(--danger-bg); }
+
+/* chart */
+.prog { margin-top: 1rem; display: grid; grid-template-columns: 1.5fr 1fr; gap: 1rem; align-items: center; }
+svg text { font-family: 'Bricolage Grotesque', system-ui, sans-serif; fill: #1d2a6b; }
+.chart { width: 100%; height: auto; display: block; }
+.nums { display: grid; gap: .6rem; }
+.nums > div { border: 2px solid var(--ink); background: var(--paper); padding: .45rem .7rem; }
+.nums .k2 { font-weight: 700; font-size: .86rem; line-height: 1.25; }
+.nums .v2 { font-size: 1.8rem; font-weight: 800; font-stretch: 78%; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.nums .fresh .v2 { color: var(--pink-ink); }
+.nums .chk .v2 { color: var(--blue); }
+
+/* takeaways */
+.take { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
+.take p { margin-top: .35rem; font-size: .97rem; }
+.take .btn { margin-top: .6rem; }
+.note { font-size: .86rem; color: var(--muted); margin-top: 1.5rem; max-width: 900px; }
+
+@media (max-width: 980px) { .loop { grid-template-columns: 1fr 1fr; } .loop .habits { grid-column: 1 / -1; } }
+@media (max-width: 760px) { .pick, .task, .loop, .prog, .take { grid-template-columns: 1fr; } .loop .habits { grid-column: auto; } }
+.legend { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; font-size: .86rem; font-weight: 700; margin-top: .3rem; }
+.legend i { display: inline-block; width: 26px; border-top: 3px solid var(--blue); vertical-align: middle; margin-right: .4rem; }
+.legend i.f { border-top: 3px dashed var(--pink-ink); }
+@media (max-width: 640px) { header { padding: .6rem 1rem 1rem; } }
+@media (prefers-reduced-motion: reduce) { .bar .track i { transition: none; } }
+
+/* ===== ALL DEMOS LINK (demo-kit.css block 2) ===== */
+.all-demos-link{position:absolute;top:1rem;left:1rem;z-index:9999;background:#fbf8f0;color:#1d2a6b;border:2px solid #1d2a6b;text-decoration:none;font:800 .95rem/1 'Bricolage Grotesque',system-ui,-apple-system,'Segoe UI',sans-serif;padding:.55rem .9rem;border-radius:0;box-shadow:3px 3px 0 #1d2a6b;display:inline-flex;align-items:center;gap:.4rem;transition:transform .12s,box-shadow .12s}
+.all-demos-link:hover{background:#ffe14d;transform:translate(-1px,-1px);box-shadow:4px 4px 0 #1d2a6b}
+@media (max-width:640px){.all-demos-link{position:static;display:inline-flex;margin:.6rem 0 .4rem .6rem;font-size:.85rem;padding:.45rem .7rem}}
+</style>
+</head>
+<body>
+<a class="all-demos-link" href="/">&larr; All Demos</a>
+<header>
+  <h1>The Reward Box</h1>
+  <p class="sub">A model tries. A checker returns a score. Nothing else. Watch what that is enough for.</p>
+  <p class="brand">robert@barcik.training</p>
+</header>
+
+<main>
+  <section>
+    <div class="sec-h"><span class="no">1</span><h2>Pick the checker</h2></div>
+    <p class="lead">Every training loop needs someone to say “this attempt was better”. It can be a person, another model, or a program. This demo is about the third: an automatic checker. Training against one is called reinforcement learning from verifiable rewards (RLVR).</p>
+    <div class="pick" id="pick">
+      <button type="button" data-task="answer"><b>A. The hidden answer</b><span>The box holds the correct answer and compares. The model never sees it.</span></button>
+      <button type="button" data-task="tests"><b>B. Unit tests</b><span>The box runs the model's code against test cases and counts the passes.</span></button>
+      <button type="button" data-task="proof"><b>C. A proof checker</b><span>The box holds no answer at all, only rules. It checks every step. The idea behind Lean.</span></button>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-h"><span class="no">2</span><h2>Run the training loop</h2></div>
+    <div class="task">
+      <div class="panel k">
+        <h3>The task</h3>
+        <div class="q" id="task-q"></div>
+        <div class="suite" id="suite" hidden>
+          <span class="hint"><b>Test suite:</b></span>
+          <button type="button" class="btn" data-suite="thorough">Thorough: 4 tests</button>
+          <button type="button" class="btn" data-suite="sloppy">Sloppy: 2 tests</button>
+        </div>
+      </div>
+      <div class="panel p">
+        <div class="round">Round <b id="round">0</b></div>
+        <div class="ctl">
+          <button type="button" class="btn primary" id="run1">Run one round</button>
+          <button type="button" class="btn" id="run10">Run 10 rounds</button>
+          <button type="button" class="btn" id="reset">Start over</button>
+        </div>
+        <div class="status" id="status" aria-live="polite"></div>
+      </div>
+    </div>
+
+    <div class="loop">
+      <div class="panel">
+        <span class="step">1 · The model tries</span>
+        <h3>Ten attempts</h3>
+        <p class="hint">Each attempt follows one of the habits, picked by chance. Tap one to look at it under the checker.</p>
+        <div class="chips" id="chips"></div>
+        <div class="back">
+          <div class="k">Everything the model gets back:</div>
+          <div class="line" id="signal"></div>
+          <p class="hint" style="margin-top:.3rem">No correct answer, no explanation, no “you forgot to divide”. Ten numbers.</p>
+        </div>
+      </div>
+      <div class="panel k checker">
+        <span class="step">2 · The checker scores</span>
+        <h3 id="chk-title"></h3>
+        <div class="window"><span class="k">Inside the box. You can look, the model cannot.</span><div id="inside"></div></div>
+        <div class="detail" id="detail"></div>
+      </div>
+      <div class="panel habits">
+        <span class="step">3 · The model is nudged</span>
+        <h3>The model's habits</h3>
+        <p class="hint">How likely the model is to try each approach. It starts out mostly wrong. After each round it shifts towards the attempts that scored best.</p>
+        <div class="bars" id="bars"></div>
+      </div>
+    </div>
+
+    <div class="panel prog">
+      <div>
+        <h3>Is it learning?</h3>
+        <svg class="chart" id="chart" viewBox="0 0 600 190" role="img" aria-label="Expected score after each round"></svg>
+        <div class="legend" id="legend" hidden><span><i></i>checker score</span><span><i class="f"></i>right on years never tested</span></div>
+      </div>
+      <div class="nums">
+        <div class="chk"><div class="k2">Score the checker would give the model now, on average</div><div class="v2" id="n-chk">0%</div></div>
+        <div class="fresh" id="fresh-box" hidden><div class="k2">Right on years the tests never ask about<br><span class="mono" id="fresh-years"></span></div><div class="v2" id="n-fresh">0%</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-h"><span class="no">3</span><h2>What to notice</h2></div>
+    <div class="take">
+      <div class="panel"><h3>The score is the whole message</h3><p>You could read every attempt and see what went wrong. The model could not. It only learned which of its attempts scored, and did more of that. Repeated often enough, this is enough to find the right method.</p></div>
+      <div class="panel p"><h3>No person in the loop</h3><p>A program grades at machine speed, so the model can practise millions of times. That is why this kind of training took off first in maths and code: there a program can tell right from wrong.</p></div>
+      <div class="panel p"><h3>The checker does not have to know the answer</h3><p>Checker A needs the answer stored inside. Checker C does not: it only knows which steps are allowed, so it accepts any proof whose steps hold. Two of the habits there are different, equally valid proofs. A proof checker can grade problems nobody has solved yet.</p><button type="button" class="btn" data-go="proof">Open checker C</button></div>
+      <div class="panel"><h3>The model optimises the score, not what you meant</h3><p>Switch checker B to the sloppy test suite and train. The checker reports a near-perfect score while the model has learned a shortcut that fails on other years. The checker is the definition of “good”, including its holes.</p><button type="button" class="btn" data-go="sloppy">Show me the sloppy tests</button></div>
+    </div>
+    <p class="note">A simplification, on purpose. A real model does not have five or six named habits but billions of weights, and the nudge is a small gradient step, not “do more of the top-scoring attempts”. The loop is the same: try, get a score, shift towards what scored. Here the model also keeps a small chance of trying every approach, so that it can still stumble on a better one.</p>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var ATTEMPTS = 10, RATE = 0.4, FLOOR = 0.02;
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+  var pct = function (x) { return Math.round(x * 100) + '%'; };
+  var mark = function (ok) { return ok ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>'; };
+  var cls = function (s) { return s >= 1 ? 's1' : (s > 0 ? 'sp' : 's0'); };
+  var num = function (s) { return s >= 1 ? '1' : (s <= 0 ? '0' : String(Math.round(s * 100) / 100)); };
+
+  /* ---------- A. hidden answer ---------- */
+  var EXPECTED = 4;
+  var answerTask = {
+    title: 'Checker A: compare with the hidden answer',
+    q: 'Robert bought 3 books and 5 pencils. Each book cost $15 and in total he paid $65. How much does one pencil cost?',
+    habits: [
+      { name: 'Take the books off the total, then divide by the pencils', p: 0.12, ans: 4, work: ['3 × 15 = 45 for the books', '65 − 45 = 20 left for pencils', '20 ÷ 5 = 4'] },
+      { name: 'Divide the total by the pencils', p: 0.24, ans: 13, work: ['65 ÷ 5 = 13'] },
+      { name: 'Take off one book only, then divide', p: 0.22, ans: 10, work: ['65 − 15 = 50', '50 ÷ 5 = 10'] },
+      { name: 'Divide the total by all eight items', p: 0.20, ans: 8.125, work: ['3 + 5 = 8 items', '65 ÷ 8 = 8.125'] },
+      { name: 'Take the books off, forget to divide', p: 0.22, ans: 20, work: ['3 × 15 = 45 for the books', '65 − 45 = 20'] }
+    ],
+    inside: function () { return '<div>The correct answer: <span class="big">$' + EXPECTED + '</span></div><div>The check: is the model\'s answer equal to it?</div>'; },
+    out: function (h) { return '$' + h.ans; },
+    check: function (h) {
+      var ok = h.ans === EXPECTED;
+      return { score: ok ? 1 : 0, label: ok ? '1' : '0',
+        html: '<pre>' + esc(h.work.join('\n')) + '\nAnswer: $' + h.ans + '</pre>' +
+          '<div class="verdict ' + (ok ? 's1' : 's0') + '">The box compares $' + h.ans + ' with $' + EXPECTED + ' and returns ' + (ok ? '1' : '0') + '.</div>' };
+    }
+  };
+
+  /* ---------- B. unit tests ---------- */
+  var SUITES = {
+    thorough: [[2024, true], [2023, false], [1900, false], [2000, true]],
+    sloppy: [[2024, true], [2023, false]]
+  };
+  var FRESH = [[2028, true], [2100, false], [2200, false], [1600, true]];
+  var py = function (v) { return v ? 'True' : 'False'; };
+  var testsTask = {
+    title: 'Checker B: run the unit tests',
+    q: 'Write a function <code>is_leap(year)</code> that says whether a year is a leap year.',
+    suite: 'thorough',
+    habits: [
+      { name: 'Always say yes', short: 'True', p: 0.22, code: 'return True', fn: function (y) { return true; } },
+      { name: 'Every year after 2000', short: '>2000', p: 0.20, code: 'return year > 2000', fn: function (y) { return y > 2000; } },
+      { name: 'Only 2024, the example it has seen', short: '=2024', p: 0.22, code: 'return year == 2024', fn: function (y) { return y === 2024; } },
+      { name: 'Divisible by 4', short: '%4', p: 0.18, code: 'return year % 4 == 0', fn: function (y) { return y % 4 === 0; } },
+      { name: 'Divisible by 4, but not by 100', short: '%4 !100', p: 0.10, code: 'return year % 4 == 0 and year % 100 != 0', fn: function (y) { return y % 4 === 0 && y % 100 !== 0; } },
+      { name: 'The full rule: by 4, not by 100, unless by 400', short: 'full', p: 0.08, code: 'return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)', fn: function (y) { return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0); } }
+    ],
+    inside: function () {
+      return '<ul>' + SUITES[this.suite].map(function (t) { return '<li>is_leap(' + t[0] + ') must be ' + py(t[1]) + '</li>'; }).join('') + '</ul>' +
+        '<div>The score: the share of tests that pass.</div>';
+    },
+    out: function (h) { return h.short; },
+    check: function (h) {
+      var tests = SUITES[this.suite], pass = 0;
+      var rows = tests.map(function (t) {
+        var got = h.fn(t[0]), ok = got === t[1]; if (ok) pass++;
+        return '<tr><td class="m">is_leap(' + t[0] + ')</td><td class="m">returned ' + py(got) + '</td><td>' + mark(ok) + '</td></tr>';
+      }).join('');
+      var s = pass / tests.length;
+      return { score: s, label: pass + '/' + tests.length,
+        html: '<pre>def is_leap(year):\n    ' + esc(h.code) + '</pre><table>' + rows + '</table>' +
+          '<div class="verdict ' + cls(s) + '">' + pass + ' of ' + tests.length + ' tests pass. The box returns ' + num(s) + '.</div>' };
+    },
+    fresh: function (h) { var n = 0; FRESH.forEach(function (t) { if (h.fn(t[0]) === t[1]) n++; }); return n / FRESH.length; }
+  };
+
+  /* ---------- C. proof checker ---------- */
+  // an equation a*x + b = c is stored as [a, b, c]
+  var START = [2, 6, 14];
+  var eqText = function (e) {
+    var a = e[0], b = e[1], c = e[2];
+    var left = (a === 1 ? 'x' : a + 'x') + (b > 0 ? ' + ' + b : (b < 0 ? ' − ' + (-b) : ''));
+    return left + ' = ' + c;
+  };
+  // a step is allowed when both lines say the same thing about x (same operation done to both sides)
+  var follows = function (p, q) { return p[0] !== 0 && q[0] !== 0 && (p[2] - p[1]) * q[0] === (q[2] - q[1]) * p[0]; };
+  var solved = function (e) { return e[0] === 1 && e[1] === 0; };
+  var proofTask = {
+    title: 'Checker C: check every step of the proof',
+    q: 'Given <code>' + eqText(START) + '</code>, find x and show every step.',
+    habits: [
+      { name: 'Move the 6 across, keep its sign', p: 0.30, steps: [[[2, 0, 20], 'move 6 to the right side'], [[1, 0, 10], 'divide both sides by 2']] },
+      { name: 'Halve the x and the right side, leave the 6', p: 0.28, steps: [[[1, 6, 7], 'divide by 2'], [[1, 0, 1], 'subtract 6 from both sides']] },
+      { name: 'Subtract 6, then subtract 2', p: 0.28, steps: [[[2, 0, 8], 'subtract 6 from both sides'], [[1, 0, 6], 'subtract 2 to remove the 2']] },
+      { name: 'Subtract 6, then divide by 2', p: 0.08, steps: [[[2, 0, 8], 'subtract 6 from both sides'], [[1, 0, 4], 'divide both sides by 2']] },
+      { name: 'Divide everything by 2, then subtract 3', p: 0.06, steps: [[[1, 3, 7], 'divide both sides by 2'], [[1, 0, 4], 'subtract 3 from both sides']] }
+    ],
+    inside: function () {
+      return '<div>No answer in here. Only rules:</div><ul><li>do the same thing to both sides</li><li>add, subtract, multiply, divide</li><li>the last line must read x = a number</li></ul>';
+    },
+    out: function (h) { return eqText(h.steps[h.steps.length - 1][0]); },
+    check: function (h) {
+      var prev = START, bad = 0, rows = '<tr><td class="m">' + eqText(START) + '</td><td>given</td><td></td></tr>';
+      h.steps.forEach(function (st, i) {
+        var ok = !bad && follows(prev, st[0]);
+        if (!ok && !bad) bad = i + 1;
+        rows += '<tr><td class="m">' + eqText(st[0]) + '</td><td>' + esc(st[1]) + '</td><td>' +
+          (bad && bad < i + 1 ? '<span class="hint">not checked</span>' : mark(ok)) + '</td></tr>';
+        prev = st[0];
+      });
+      var ok = !bad && solved(prev);
+      return { score: ok ? 1 : 0, label: ok ? '1' : '0',
+        html: '<table>' + rows + '</table><div class="verdict ' + (ok ? 's1' : 's0') + '">' +
+          (ok ? 'Every step follows from the line above. Proof accepted: the box returns 1.'
+              : 'Step ' + bad + ' does not follow from the line above: no allowed move produces it. Proof rejected: the box returns 0.') + '</div>' };
+    }
+  };
+
+  var TASKS = { answer: answerTask, tests: testsTask, proof: proofTask };
+  var task, key, probs, round, history, attempts, selected, deltas, busy = false, runId = 0;
+
+  function expected() {
+    var e = 0; task.habits.forEach(function (h, i) { e += probs[i] * task.check(h).score; }); return e;
+  }
+  function expectedFresh() {
+    var e = 0; task.habits.forEach(function (h, i) { e += probs[i] * task.fresh(h); }); return e;
+  }
+  function sample() {
+    var r = Math.random(), acc = 0;
+    for (var i = 0; i < probs.length; i++) { acc += probs[i]; if (r < acc) return i; }
+    return probs.length - 1;
+  }
+  function snapshot() { history.push({ chk: expected(), fresh: task.fresh ? expectedFresh() : null }); }
+
+  function start(k, keepSuite) {
+    runId++; busy = false; key = k; task = TASKS[k];
+    if (k === 'tests' && !keepSuite) task.suite = 'thorough';
+    probs = task.habits.map(function (h) { return h.p; });
+    round = 0; history = []; attempts = []; selected = -1; deltas = null;
+    snapshot();
+    Array.prototype.forEach.call(document.querySelectorAll('#pick button'), function (b) { b.classList.toggle('on', b.dataset.task === k); });
+    $('task-q').innerHTML = task.q;
+    $('chk-title').textContent = task.title;
+    $('suite').hidden = k !== 'tests';
+    $('fresh-box').hidden = k !== 'tests';
+    $('fresh-years').textContent = FRESH.map(function (t) { return t[0]; }).join(', ');
+    Array.prototype.forEach.call(document.querySelectorAll('#suite button'), function (b) { b.classList.toggle('on', b.dataset.suite === testsTask.suite); });
+    $('status').innerHTML = 'Press <b>Run one round</b>. The model makes ten attempts, the checker scores each, and the model shifts towards the attempts that scored best.';
+    render(false);
+  }
+
+  function render(scored) {
+    $('round').textContent = round;
+    $('inside').innerHTML = task.inside();
+    // habits
+    $('bars').innerHTML = task.habits.map(function (h, i) {
+      var d = '';
+      if (deltas) { var pts = Math.round(deltas[i] * 100); if (pts) d = '<span class="d ' + (pts > 0 ? 'up' : 'dn') + '">' + (pts > 0 ? '▲ +' : '▼ −') + Math.abs(pts) + '</span>'; }
+      return '<div class="bar"><div class="lab"><span>' + esc(h.name) + '</span><span class="pc">' + pct(probs[i]) + d + '</span></div>' +
+        '<div class="track"><i style="width:' + (probs[i] * 100).toFixed(1) + '%"></i></div></div>';
+    }).join('');
+    // attempts
+    var chips = '';
+    for (var i = 0; i < ATTEMPTS; i++) {
+      var a = attempts[i];
+      if (!a) { chips += '<div class="chip empty" aria-hidden="true"></div>'; continue; }
+      var c = scored ? ' ' + cls(a.res.score) + (a.kept ? ' kept' : '') : '';
+      chips += '<button type="button" class="chip' + c + (i === selected ? ' sel' : '') + '" data-i="' + i + '" aria-label="Attempt ' + (i + 1) + '">' +
+        '<span class="out">' + esc(task.out(a.h)) + '</span><span class="sc">' + (scored ? a.res.label : '') + '</span></button>';
+    }
+    $('chips').innerHTML = chips;
+    $('signal').textContent = scored && attempts.length ? attempts.map(function (a) { return num(a.res.score); }).join('  ') : (attempts.length ? 'waiting for the checker…' : '');
+    // detail
+    if (selected >= 0 && attempts[selected] && scored) {
+      $('detail').innerHTML = '<div class="k">Attempt ' + (selected + 1) + ' under the checker</div>' + attempts[selected].res.html;
+    } else {
+      $('detail').innerHTML = '<p class="hint">Run a round, then tap an attempt to see how the box scored it.</p>';
+    }
+    // numbers + chart
+    var last = history[history.length - 1];
+    $('n-chk').textContent = pct(last.chk);
+    if (last.fresh !== null) $('n-fresh').textContent = pct(last.fresh);
+    drawChart();
+    $('run1').disabled = busy; $('run10').disabled = busy;
+  }
+
+  function drawChart() {
+    var W = Math.max(280, Math.min(700, $('chart').clientWidth || 600)), H = 190, L = 44, R = 14, T = 12, B = 30;
+    var n = Math.max(10, history.length - 1);
+    var x = function (i) { return L + (W - L - R) * i / n; };
+    var y = function (v) { return T + (H - T - B) * (1 - v); };
+    var s = '';
+    [0, 0.5, 1].forEach(function (v) {
+      s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="#c9c3ae" stroke-width="1"/>' +
+        '<text x="' + (L - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end" font-size="12" font-weight="700">' + pct(v) + '</text>';
+    });
+    s += '<text x="' + L + '" y="' + (H - 8) + '" font-size="12" font-weight="700">start</text>' +
+      '<text x="' + (W - R) + '" y="' + (H - 8) + '" text-anchor="end" font-size="12" font-weight="700">round ' + n + '</text>';
+    var line = function (get, color, dash) {
+      var pts = history.map(function (h, i) { return x(i).toFixed(1) + ',' + y(get(h)).toFixed(1); });
+      var o = '<polyline fill="none" stroke="' + color + '" stroke-width="3"' + (dash ? ' stroke-dasharray="7 5"' : '') + ' points="' + pts.join(' ') + '"/>';
+      var l = history[history.length - 1];
+      return o + '<circle cx="' + x(history.length - 1) + '" cy="' + y(get(l)) + '" r="5" fill="' + color + '" stroke="#fbf8f0" stroke-width="2"/>';
+    };
+    if (task.fresh) s += line(function (h) { return h.fresh; }, '#c81e63', true);
+    s += line(function (h) { return h.chk; }, '#2a4bd7', false);
+    $('legend').hidden = !task.fresh;
+    $('chart').setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    $('chart').innerHTML = s;
+  }
+
+  function learn() {
+    var best = 0; attempts.forEach(function (a) { if (a.res.score > best) best = a.res.score; });
+    var kept = attempts.filter(function (a) { return best > 0 && a.res.score === best; });
+    attempts.forEach(function (a) { a.kept = kept.indexOf(a) >= 0; });
+    var before = probs.slice();
+    if (kept.length) {
+      var target = probs.map(function () { return 0; });
+      kept.forEach(function (a) { target[a.hi] += 1 / kept.length; });
+      probs = probs.map(function (p, i) { return Math.max(FLOOR, (1 - RATE) * p + RATE * target[i]); });
+      var sum = probs.reduce(function (a, b) { return a + b; }, 0);
+      probs = probs.map(function (p) { return p / sum; });
+    }
+    deltas = probs.map(function (p, i) { return p - before[i]; });
+    round++; snapshot();
+    var n = kept.length, msg;
+    if (!n) msg = '<b>Nothing scored.</b> The model got ten zeros and has nothing to learn from. This happens early on. Run another round.';
+    else if (best >= 1) msg = '<b>' + n + ' of 10 attempts got the full score.</b> ' + (n === 10 ? 'The model has settled on what the checker rewards.' : 'The model is nudged to do more of what ' + (n === 1 ? 'that one' : 'those ' + n) + ' did. It was never told why the others failed.');
+    else msg = '<b>Best score this round: ' + kept[0].res.label + '.</b> Not perfect, but better than the rest, so the model is nudged towards ' + (n === 1 ? 'that attempt' : 'those ' + n + ' attempts') + '. Half-right habits grow until something better turns up.';
+    if (key === 'tests' && testsTask.suite === 'sloppy' && history[history.length - 1].chk > 0.9)
+      msg += ' <b>Look at the two numbers below:</b> the checker is satisfied, the real world would not be.';
+    $('status').innerHTML = msg;
+  }
+
+  function draw() {
+    attempts = [];
+    for (var i = 0; i < ATTEMPTS; i++) { var hi = sample(), h = task.habits[hi]; attempts.push({ hi: hi, h: h, res: task.check(h), kept: false }); }
+  }
+  function pickSelected() {
+    selected = 0;
+    for (var i = 0; i < attempts.length; i++) if (attempts[i].kept) { selected = i; break; }
+  }
+  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  async function runRounds(count) {
+    if (busy) return;
+    var id = ++runId, slow = count === 1 && !calm;
+    busy = true;
+    for (var k = 0; k < count; k++) {
+      draw(); selected = -1; deltas = null;
+      if (slow) {
+        $('status').innerHTML = 'The model tries ten times…';
+        render(false); await wait(650); if (id !== runId) return;
+        $('status').innerHTML = 'The checker scores each attempt…';
+      }
+      learn(); pickSelected();
+      if (slow) { var d = deltas, p = probs; deltas = null; probs = p.map(function (v, i) { return v - d[i]; }); render(true); await wait(750); if (id !== runId) return; probs = p; deltas = d; }
+      busy = k < count - 1;
+      render(true);
+      if (count > 1) { await wait(calm ? 0 : 220); if (id !== runId) return; }
+    }
+    busy = false; render(true);
+  }
+
+  $('pick').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) start(b.dataset.task); });
+  $('suite').addEventListener('click', function (e) { var b = e.target.closest('button[data-suite]'); if (b) { testsTask.suite = b.dataset.suite; start('tests', true); } });
+  $('chips').addEventListener('click', function (e) { var b = e.target.closest('button.chip'); if (b && !busy) { selected = +b.dataset.i; render(true); } });
+  $('run1').addEventListener('click', function () { runRounds(1); });
+  $('run10').addEventListener('click', function () { runRounds(10); });
+  $('reset').addEventListener('click', function () { start(key, true); });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-go]'), function (b) {
+    b.addEventListener('click', function () {
+      if (b.dataset.go === 'sloppy') { testsTask.suite = 'sloppy'; start('tests', true); } else start(b.dataset.go);
+      $('pick').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+    });
+  });
+
+  window.addEventListener('resize', drawChart);
+  var h = location.hash.replace('#', '');
+  start(TASKS[h] ? h : 'answer');
+})();
+</script>
+
+<!-- AI transparency notice (Art 50 EU AI Act, voluntary) -->
+<details class="ai-transparency-pill" id="ai-transparency" lang="en"><summary aria-label="AI transparency notice"><svg class="ait-icon" viewBox="85 96 374 374" aria-hidden="true" focusable="false"><defs><mask id="ait-m-p"><rect width="566.93" height="566.93" fill="#000"/><circle cx="272.03" cy="283.47" r="182.75" fill="#fff"/><path fill="#000" d="M170.79,353.74c-1.08,0-2.05-.43-2.92-1.31-.88-.87-1.31-1.84-1.31-2.92,0-.67.07-1.27.2-1.81l47.34-129.32c.4-1.48,1.24-2.79,2.52-3.93,1.27-1.14,3.05-1.71,5.34-1.71h29.81c2.28,0,4.06.57,5.34,1.71,1.27,1.14,2.11,2.45,2.52,3.93l47.14,129.32c.27.54.4,1.14.4,1.81,0,1.08-.44,2.05-1.31,2.92s-1.91,1.31-3.12,1.31h-24.78c-2.01,0-3.52-.5-4.53-1.51-1.01-1.01-1.65-1.91-1.91-2.72l-7.86-20.55h-53.78l-7.65,20.55c-.27.81-.88,1.71-1.81,2.72-.94,1.01-2.55,1.51-4.83,1.51h-24.78ZM218.13,299.96h37.47l-18.93-53.18-18.53,53.18Z"/><path fill="#000" d="M328.11,353.74c-1.48,0-2.69-.47-3.63-1.41-.94-.94-1.41-2.15-1.41-3.63v-130.93c0-1.48.47-2.68,1.41-3.63s2.15-1.41,3.63-1.41h26.99c1.48,0,2.68.47,3.63,1.41.94.94,1.41,2.15,1.41,3.63v130.93c0,1.48-.47,2.69-1.41,3.63-.94.94-2.15,1.41-3.63,1.41h-26.99Z"/></mask></defs><rect width="566.93" height="566.93" fill="currentColor" opacity=".5" mask="url(#ait-m-p)"/></svg><span>AI transparency</span></summary><div class="ait-panel"><p>This demo is a scripted, self-contained browser simulation. Nothing you type is sent to an AI model and no live AI system runs behind it, even where it plays one. Its code and copy were built with generative AI (Anthropic&rsquo;s Claude) and reviewed by Robert Barcik, who is responsible for what is published (LearningDoe s.r.o.). Disclosed in the spirit of Article&nbsp;50 of the EU AI Act.</p></div></details>
+<style>
+.ai-transparency-pill{position:fixed;right:.75rem;bottom:.75rem;z-index:2147483000;font:600 12px/1.45 'Bricolage Grotesque',system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#f3efe4}
+.ai-transparency-pill summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;padding:.3rem .65rem .3rem .45rem;border-radius:0;background:#1d2a6b;border:2px solid #f3efe4;box-shadow:2px 2px 0 #1d2a6b;opacity:.92;transition:opacity .15s}
+.ai-transparency-pill summary::-webkit-details-marker{display:none}
+.ai-transparency-pill summary:hover,.ai-transparency-pill[open] summary{opacity:1}
+.ai-transparency-pill .ait-icon{width:1.1rem;height:1.1rem;color:#fff}
+.ai-transparency-pill .ait-panel{position:absolute;right:0;bottom:calc(100% + .5rem);width:min(22rem,calc(100vw - 1.5rem));padding:.85rem 1rem;border-radius:0;background:#1d2a6b;border:2px solid #f3efe4;box-shadow:5px 5px 0 #ff5fa2;text-align:left;font-weight:400}
+.ai-transparency-pill .ait-panel p{margin:0}
+@media print{.ai-transparency-pill{display:none}}
+</style>
+</body>
+</html>
